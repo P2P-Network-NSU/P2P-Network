@@ -8,6 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
+import ru.nsu.p2p.common.transfer.ShareSnapshot;
 import ru.nsu.p2p.common.transfer.ShareState;
 
 class ShareSessionTest {
@@ -48,6 +49,43 @@ class ShareSessionTest {
         session.resume();
 
         assertEquals(ShareState.SHARING, session.getState());
+    }
+
+    @Test
+    void snapshotDescribesThePreparedFileAndKeepsItsOriginalState() {
+        SharedFile file = sampleFile();
+        ShareSession session = new ShareSession("share-1", file);
+
+        ShareSnapshot before = session.snapshot();
+        session.stop();
+        ShareSnapshot after = session.snapshot();
+
+        assertEquals("share-1", before.shareId());
+        assertEquals(file.manifest().fileId(), before.fileId());
+        assertEquals(file.manifest().originalName(), before.fileName());
+        assertEquals(ShareState.SHARING, before.state());
+        assertEquals(0, before.revision());
+
+        assertEquals(ShareState.STOPPED, after.state());
+        assertEquals(1, after.revision());
+    }
+
+    @Test
+    void revisionChangesOnlyWhenShareStateChanges() {
+        ShareSession session = new ShareSession("share-1", sampleFile());
+
+        session.resume();
+        assertEquals(0, session.snapshot().revision());
+
+        session.stop();
+        session.stop();
+        assertEquals(1, session.snapshot().revision());
+
+        session.resume();
+        session.resume();
+        ShareSnapshot resumed = session.snapshot();
+        assertEquals(ShareState.SHARING, resumed.state());
+        assertEquals(2, resumed.revision());
     }
 
     private static SharedFile sampleFile() {
