@@ -1,6 +1,7 @@
 package ru.nsu.p2p.client.sharing;
 
-import java.util.Optional;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Function;
@@ -29,6 +30,14 @@ final class LocalShareService {
 
     CompletionStage<ShareSnapshot> resumeShare(String shareId) {
         return withShareSession(shareId, ShareSession::resume);
+    }
+
+    CompletionStage<List<ShareSnapshot>> listShares() {
+        return CompletableFuture.completedFuture(catalog.listShares());
+    }
+
+    Set<String> getActiveFileIds() {
+        return catalog.getActiveFileIds();
     }
 
     private CompletionStage<ShareSnapshot> withShareSession(

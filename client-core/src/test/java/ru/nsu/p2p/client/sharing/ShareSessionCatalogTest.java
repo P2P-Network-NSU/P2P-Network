@@ -187,6 +187,21 @@ class ShareSessionCatalogTest {
         }
     }
 
+    @Test
+    void stoppedShareRemainsVisibleToUiAndLeavesHeartbeat() {
+        ShareSession session = new ShareSession("share-1", sampleFile());
+        catalog.register(session);
+        LocalShareService service = new LocalShareService(catalog);
+        String fileId = session.getFile().manifest().fileId();
+
+        assertEquals(Set.of(fileId), service.getActiveFileIds());
+
+        ShareSnapshot stopped = service.stopShare("share-1").toCompletableFuture().join();
+
+        assertEquals(List.of(stopped), service.listShares().toCompletableFuture().join());
+        assertTrue(service.getActiveFileIds().isEmpty());
+    }
+
     private static SharedFile sampleFile() {
         String hash = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
         FileManifest manifest = new FileManifest(
