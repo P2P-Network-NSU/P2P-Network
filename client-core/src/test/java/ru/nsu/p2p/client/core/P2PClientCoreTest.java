@@ -14,6 +14,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +42,7 @@ import ru.nsu.p2p.common.model.CatalogQuery;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerList;
+import ru.nsu.p2p.common.transfer.ShareState;
 
 @ExtendWith(MockitoExtension.class)
 class P2PClientCoreTest {
@@ -47,8 +51,8 @@ class P2PClientCoreTest {
         new PeerAddress("localhost", 45500),
         new PeerAddress("127.0.0.1", 6881),
         "peer-1",
-        Path.of("/tmp/tmp"),
-        Path.of("/tmp/shared"),
+        Path.of("/tmp"),
+        Path.of("/tmp"),
         5_000,
         5_000,
         5_000,
@@ -207,5 +211,47 @@ class P2PClientCoreTest {
             () -> core.start(VALID_SETTINGS)
         );
         assertEquals(ErrorCode.INVALID_STATE, secondStart.getError().code());
+    }
+
+    @Test
+    void refreshUsesConfiguredSharedDirectoryAndPreservesPausedShare(
+        @TempDir Path root
+    ) throws IOException {
+        Path cache = Files.createDirectory(root.resolve("cache"));
+        Path shared = Files.createDirectory(root.resolve("my-shared-files"));
+
+        ClientSettings settings = new ClientSettings(
+            new PeerAddress("localhost", 45500),
+            new PeerAddress("127.0.0.1", 6881),
+            "peer-1", cache, shared, 5_000, 5_000, 5_000, 10
+        );
+
+        when(gateway.register("peer-1", settings.advertisedPeerAddress()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        core.start(settings).toCompletableFuture().join();
+
+        Files.writeString(cache.resolve("temporary.txt"), "cache");
+        Files.writeString(shared.resolve("published.txt"), "shared");
+
+        var shares = core.refreshShares().toCompletableFuture().join();
+        assertEquals(1, shares.size());
+        var active = shares.get(0);
+        assertEquals("published.txt", active.fileName());
+        assertEquals(ShareState.SHARING, active.state());
+
+        var stopped = core.stopShare(active.shareId()).toCompletableFuture().join();
+        assertEquals(ShareState.STOPPED, stopped.state());
+        assertEquals(List.of(stopped), core.listShares().toCompletableFuture().join());
+        assertEquals(List.of(stopped), core.refreshShares().toCompletableFuture().join());
+
+        var resumed = core.resumeShare(stopped.shareId()).toCompletableFuture().join();
+
+        assertEquals(stopped.shareId(), resumed.shareId());
+        assertEquals(ShareState.SHARING, resumed.state());
+        assertEquals(stopped.revision() + 1, resumed.revision());
+        assertEquals(List.of(resumed), core.listShares().toCompletableFuture().join());
     }
 }

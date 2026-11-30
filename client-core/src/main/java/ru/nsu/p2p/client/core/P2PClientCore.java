@@ -10,10 +10,14 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import ru.nsu.p2p.client.event.ClientEventDispatcher;
+import ru.nsu.p2p.client.sharing.LocalShareService;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
 import ru.nsu.p2p.client.tracker.hearbeat.HeartbeatManager;
 import ru.nsu.p2p.client.tracker.http.Http3TrackerGateway;
@@ -63,6 +67,8 @@ public class P2PClientCore implements
     private LifecycleState lifecycleState = LifecycleState.NEW;
     private volatile TrackerGateway trackerGateway;
     private volatile HeartbeatManager heartbeatManager;
+    private LocalShareService shareService;
+    private ExecutorService fileExecutor;
 
     public P2PClientCore() {
         this(
@@ -157,6 +163,7 @@ public class P2PClientCore implements
     public CompletionStage<Void> shutdown() {
         HeartbeatManager hbToStop;
         TrackerGateway gatewayToClose;
+        ExecutorService fileExecutorToStop;
 
         synchronized (lifecycleLock) {
             if (lifecycleState == LifecycleState.STOPPED) {
@@ -168,14 +175,23 @@ public class P2PClientCore implements
             this.heartbeatManager = null;
             gatewayToClose = this.trackerGateway;
             this.trackerGateway = null;
+            fileExecutorToStop = this.fileExecutor;
+            this.fileExecutor = null;
+            this.shareService = null;
             updateStatus(ConnectionState.STOPPED, false, null);
         }
 
-        if (hbToStop != null) {
-            hbToStop.stop();
-        }
-        if (gatewayToClose != null) {
-            gatewayToClose.close();
+        try {
+            if (hbToStop != null) {
+                hbToStop.stop();
+            }
+            if (gatewayToClose != null) {
+                gatewayToClose.close();
+            }
+        } finally {
+            if (fileExecutorToStop != null) {
+                fileExecutorToStop.shutdown();
+            }
         }
 
         return CompletableFuture.completedFuture(null);
@@ -217,17 +233,50 @@ public class P2PClientCore implements
 
     @Override
     public CompletionStage<ShareSnapshot> stopShare(String shareId) {
-        throw new UnsupportedOperationException("ShareApi.stopShare ещё не реализован");
+        synchronized (lifecycleLock) {
+            if (lifecycleState != LifecycleState.RUNNING) {
+                return CompletableFuture.failedFuture(
+                    createInvalidStateException("Ядро не запущено")
+                );
+            }
+            return shareService.stopShare(shareId);
+        }
+    }
+
+    @Override
+    public CompletionStage<ShareSnapshot> resumeShare(String shareId) {
+        synchronized (lifecycleLock) {
+            if (lifecycleState != LifecycleState.RUNNING) {
+                return CompletableFuture.failedFuture(
+                    createInvalidStateException("Ядро не запущено")
+                );
+            }
+            return shareService.resumeShare(shareId);
+        }
     }
 
     @Override
     public CompletionStage<List<ShareSnapshot>> listShares() {
-        throw new UnsupportedOperationException("ShareApi.listShares ещё не реализован");
+        synchronized (lifecycleLock) {
+            if (lifecycleState != LifecycleState.RUNNING) {
+                return CompletableFuture.failedFuture(
+                    createInvalidStateException("Ядро не запущено")
+                );
+            }
+            return shareService.listShares();
+        }
     }
 
     @Override
     public CompletionStage<List<ShareSnapshot>> refreshShares() {
-        throw new UnsupportedOperationException("ShareApi.refreshShares ещё не реализован");
+        synchronized (lifecycleLock) {
+            if (lifecycleState != LifecycleState.RUNNING) {
+                return CompletableFuture.failedFuture(
+                    createInvalidStateException("Ядро не запущено")
+                );
+            }
+            return shareService.refreshShares();
+        }
     }
 
     @Override
@@ -299,19 +348,29 @@ public class P2PClientCore implements
                 Collections::emptyList
             );
 
+            ExecutorService executor = Executors.newSingleThreadExecutor();
+            LocalShareService shareService;
+
             try {
+                shareService = LocalShareService.create(settings.sharedDirectory(), executor);
                 manager.start(heartbeatInterval);
             } catch (RuntimeException e) {
-                manager.stop();
-                gateway.close();
-                this.trackerGateway = null;
-                this.lifecycleState = LifecycleState.STOPPED;
-                OperationError error = extractOperationError(e);
-                updateStatus(ConnectionState.OFFLINE, false, error);
-                throw e;
+                try {
+                    manager.stop();
+                    gateway.close();
+                    this.trackerGateway = null;
+                    this.lifecycleState = LifecycleState.STOPPED;
+                    OperationError error = extractOperationError(e);
+                    updateStatus(ConnectionState.OFFLINE, false, error);
+                    throw e;
+                } finally {
+                    executor.shutdown();
+                }
             }
 
             this.heartbeatManager = manager;
+            this.shareService = shareService;
+            this.fileExecutor = executor;
             this.lifecycleState = LifecycleState.RUNNING;
             updateStatus(ConnectionState.ONLINE, false, null);
         }
@@ -343,11 +402,13 @@ public class P2PClientCore implements
     }
 
     private TrackerGateway requireRunningGateway() {
-        TrackerGateway gateway = this.trackerGateway;
-        if (lifecycleState != LifecycleState.RUNNING || gateway == null) {
-            throw createInvalidStateException("Клиент не подключен к трекеру");
+        synchronized (lifecycleLock) {
+            TrackerGateway gateway = this.trackerGateway;
+            if (lifecycleState != LifecycleState.RUNNING || gateway == null) {
+                throw createInvalidStateException("Клиент не подключен к трекеру");
+            }
+            return gateway;
         }
-        return gateway;
     }
 
     private void updateStatus(
