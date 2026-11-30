@@ -1,7 +1,6 @@
 package ru.nsu.p2p.ui;
 
 import javafx.application.Application;
-import javafx.application.Platform;
 import javafx.geometry.Orientation;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -18,16 +17,17 @@ import java.io.IOException;
 import java.nio.file.*;
 
 import javafx.scene.control.Alert;
-import ru.nsu.p2p.common.api.ClientLifecycle;
-import ru.nsu.p2p.common.api.PeerDownloadApi;
 import ru.nsu.p2p.common.client.ClientSettings;
 import ru.nsu.p2p.common.client.ClientStatusSnapshot;
 import ru.nsu.p2p.common.client.ConnectionState;
+import ru.nsu.p2p.common.event.ClientEventListener;
+import ru.nsu.p2p.common.event.Subscription;
+import ru.nsu.p2p.common.stream.StreamSnapshot;
+import ru.nsu.p2p.common.transfer.ShareSnapshot;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
 
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -36,6 +36,8 @@ import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 import javafx.scene.Parent;
 
 import ru.nsu.p2p.common.model.PeerAddress;
+import ru.nsu.p2p.ui.api.ApiResponses;
+import ru.nsu.p2p.ui.api.ClientApis;
 import ru.nsu.p2p.ui.files.MyFilesView;
 import ru.nsu.p2p.ui.catalog.CatalogView;
 import ru.nsu.p2p.ui.downloads.DownloadsView;
@@ -66,16 +68,16 @@ public final class P2pApplication extends Application {
     private static final double FONT_LOAD_SIZE = 14;
     private static final double TRACKER_DOT_RADIUS = 5;
 
-    private static ClientLifecycle lifecycle;
-    private static PeerDownloadApi downloadApi;
+    private static ClientApis apis;
     private static int peerPort;
+    private static boolean demoMode;
 
     public static void launchUi(
-            String[] args, ClientLifecycle lifecycle, PeerDownloadApi downloadApi, int peerPort
+            String[] args, ClientApis apis, int peerPort, boolean demoMode
     ) {
-        P2pApplication.lifecycle = lifecycle;
-        P2pApplication.downloadApi = downloadApi;
+        P2pApplication.apis = apis;
         P2pApplication.peerPort = peerPort;
+        P2pApplication.demoMode = demoMode;
         Application.launch(P2pApplication.class, args);
     }
 
@@ -89,11 +91,12 @@ public final class P2pApplication extends Application {
             Executors.newSingleThreadExecutor();
 
     private ClientSettings settings;
+    private Subscription eventsSubscription;
+    private int statusRevision = -1;
+    private boolean stopping;
 
     @Override
     public void start(Stage stage) {
-        //lifecycle.start(settings);
-
         System.setProperty("prism.lcdtext", "false");
         loadFont("/fonts/Nunito-Regular.ttf");
         loadFont("/fonts/Nunito-Bold.ttf");
@@ -112,6 +115,9 @@ public final class P2pApplication extends Application {
             );
 
             Path clientDirectory = Path.of(System.getProperty("user.home"), ".p2p-client-NSU");
+            if (demoMode) {
+                clientDirectory = clientDirectory.resolve("demo");
+            }
 
             directories = prepareDirectories(clientDirectory);
             String peerId = loadOrCreatePeerId(directories.settings());
@@ -126,19 +132,21 @@ public final class P2pApplication extends Application {
         }
 
         SharedFilesService sharedFilesService = new SharedFilesService(directories.shared());
-        //lifecycle.start(settings);
 
         // Главное окно
         BorderPane root = new BorderPane();
 
         // Окно с каталогом сети
-        Parent catalogNetworkView = new CatalogView().getView();
+        Parent catalogNetworkView = new CatalogView(apis.catalog()).getView();
 
-        Parent downloadsView = new DownloadsView(downloadApi, directories.downloads()).getView();
+        DownloadsView downloadsScreen = new DownloadsView(
+                apis.peerDownloads(), apis.transfers(), directories.downloads()
+        );
+        Parent downloadsView = downloadsScreen.getView();
 
         // Окно с файлами пользователя
         MyFilesView myFilesScreen =
-                new MyFilesView(stage, sharedFilesService, fileExecutor);
+                new MyFilesView(stage, sharedFilesService, fileExecutor, apis.shares());
 
         stage.setOnCloseRequest(event -> {
             if (myFilesScreen.isFileOperationRunning()) {
@@ -188,7 +196,7 @@ public final class P2pApplication extends Application {
 
         scene.getStylesheets().add(stylesheet.toExternalForm());
 
-        stage.setTitle("P2P Network");
+        stage.setTitle(demoMode ? "P2P Network — деморежим" : "P2P Network");
         stage.setScene(scene);
         stage.setMinWidth(MIN_WINDOW_WIDTH);
         stage.setMinHeight(MIN_WINDOW_HEIGHT);
@@ -196,31 +204,78 @@ public final class P2pApplication extends Application {
         // Показ окна
         stage.show();
 
+        subscribeToEvents(downloadsScreen, myFilesScreen);
+        downloadsScreen.refreshTransfers();
+        myFilesScreen.refreshShares();
         showTrackerStatus(ConnectionState.CONNECTING);
-
-        try {
-            lifecycle.start(settings)
-                    .thenCompose(ignored -> lifecycle.getStatus())
-                    .whenCompleteAsync((snapshot, error) -> {
-                        if (error == null) {
-                            showTrackerStatus(snapshot.trackerConnectionState());
-                        } else {
-                            showTrackerStatus(ConnectionState.OFFLINE);
-                            System.err.println("Ошибка запуска ядра: " + error.getMessage());
-                        }
-                    }, Platform::runLater);
-        } catch (RuntimeException error) {
-            showTrackerStatus(ConnectionState.OFFLINE);
-            System.err.println("Ошибка запуска ядра: " + error.getMessage());
-        }
+        ApiResponses.request(
+                () -> apis.lifecycle().start(settings).thenCompose(ignored -> apis.lifecycle().getStatus()),
+                (snapshot, error) -> {
+                    if (stopping) {
+                        return;
+                    }
+                    if (error == null) {
+                        showClientStatus(snapshot);
+                    } else {
+                        showTrackerStatus(ConnectionState.OFFLINE);
+                        System.err.println("Ошибка запуска ядра: " + ApiResponses.message(error));
+                    }
+                }
+        );
     }
 
     @Override
     public void stop() {
+        stopping = true;
         try {
-            lifecycle.shutdown();
+            if (eventsSubscription != null) {
+                eventsSubscription.close();
+            }
         } finally {
-            fileExecutor.shutdown();
+            try {
+                apis.lifecycle().shutdown();
+            } finally {
+                fileExecutor.shutdown();
+            }
+        }
+    }
+
+    private void subscribeToEvents(DownloadsView downloads, MyFilesView myFiles) {
+        eventsSubscription = apis.events().subscribe(new ClientEventListener() {
+            @Override
+            public void onTransferUpdated(TransferSnapshot snapshot) {
+                showEvent(() -> downloads.showTransfer(snapshot));
+            }
+
+            @Override
+            public void onShareUpdated(ShareSnapshot snapshot) {
+                showEvent(() -> myFiles.showShare(snapshot));
+            }
+
+            @Override
+            public void onStreamUpdated(StreamSnapshot snapshot) {
+                // экран стриминга пока заглушка
+            }
+
+            @Override
+            public void onClientStatusUpdated(ClientStatusSnapshot snapshot) {
+                showEvent(() -> showClientStatus(snapshot));
+            }
+        });
+    }
+
+    private void showEvent(Runnable update) {
+        ApiResponses.FX_THREAD.execute(() -> {
+            if (!stopping) {
+                update.run();
+            }
+        });
+    }
+
+    private void showClientStatus(ClientStatusSnapshot snapshot) {
+        if (snapshot.revision() >= statusRevision) {
+            statusRevision = snapshot.revision();
+            showTrackerStatus(snapshot.trackerConnectionState());
         }
     }
 
@@ -337,19 +392,17 @@ public final class P2pApplication extends Application {
     }
 
     private void showTrackerStatus(ConnectionState status) {
-        Platform.runLater(() -> {
-            trackerStatusLabel.setText(switch (status) {
-                case CONNECTING -> "Подключение...";
-                case ONLINE -> "Подключён";
-                case OFFLINE -> "Нет соединения";
-                case STOPPED -> "Клиент остановлен";
-            });
-
-            trackerStatusDot.getStyleClass().setAll(
-                    "tracker-dot",
-                    "tracker-dot-" + status.name().toLowerCase(Locale.ROOT)
-            );
+        trackerStatusLabel.setText(switch (status) {
+            case CONNECTING -> "Подключение...";
+            case ONLINE -> "Подключён";
+            case OFFLINE -> "Нет соединения";
+            case STOPPED -> "Клиент остановлен";
         });
+
+        trackerStatusDot.getStyleClass().setAll(
+                "tracker-dot",
+                "tracker-dot-" + status.name().toLowerCase(Locale.ROOT)
+        );
     }
 
     private void updateTransferSpeeds(long downloadBps, long uploadBps) {
@@ -381,7 +434,9 @@ public final class P2pApplication extends Application {
         trackerStatusDot.getStyleClass().add("tracker-dot");
 
         PeerAddress myAddress = settings.advertisedPeerAddress();
-        ipAddressLabel = new Label("Мой адрес: " + myAddress.host() + ":" + myAddress.port());
+        ipAddressLabel = new Label(
+                demoMode ? "Сеть отключена" : "Мой адрес: " + myAddress.host() + ":" + myAddress.port()
+        );
 
         downloadSpeedLabel = new Label();
         uploadSpeedLabel = new Label();
@@ -391,7 +446,7 @@ public final class P2pApplication extends Application {
 
         HBox statusBar = new HBox(
                 trackerStatusDot,
-                new Label("Трекер:"),
+                new Label(demoMode ? "Трекер (демо):" : "Трекер:"),
                 trackerStatusLabel,
                 new Separator(Orientation.VERTICAL),
                 ipAddressLabel,
