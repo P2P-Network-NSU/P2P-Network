@@ -15,6 +15,8 @@ public interface ShareService extends ShareApi {
 
     CompletionStage<List<ShareSnapshot>> listShares();
 
+    CompletionStage<List<ShareSnapshot>> refreshShares();
+
     CompletionStage<ShareSnapshot> shareDownloaded(String transferId);
 
     Set<String> getActiveFileIds();

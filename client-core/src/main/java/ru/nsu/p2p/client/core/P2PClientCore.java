@@ -48,7 +48,8 @@ public class P2PClientCore implements
     TransferApi,
     ShareApi,
     StreamingApi,
-    ClientEvents {
+    ClientEvents
+{
 
     private final ClientEventDispatcher eventDispatcher;
     private final Function<ClientSettings, TrackerGateway> gatewayFactory;
@@ -222,6 +223,11 @@ public class P2PClientCore implements
     @Override
     public CompletionStage<List<ShareSnapshot>> listShares() {
         throw new UnsupportedOperationException("ShareApi.listShares ещё не реализован");
+    }
+
+    @Override
+    public CompletionStage<List<ShareSnapshot>> refreshShares() {
+        throw new UnsupportedOperationException("ShareApi.refreshShares ещё не реализован");
     }
 
     @Override
