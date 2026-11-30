@@ -13,6 +13,8 @@ public interface ShareService extends ShareApi {
 
     CompletionStage<ShareSnapshot> stopShare(String shareId);
 
+    CompletionStage<ShareSnapshot> resumeShare(String shareId);
+
     CompletionStage<List<ShareSnapshot>> listShares();
 
     CompletionStage<List<ShareSnapshot>> refreshShares();

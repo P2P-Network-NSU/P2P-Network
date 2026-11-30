@@ -27,6 +27,11 @@ public interface ShareApi {
     CompletionStage<ShareSnapshot> stopShare(String shareId);
 
     /**
+     * Продолжит раздачу файла. Файл снова будет попадать в хартбиты трекеру.
+     */
+    CompletionStage<ShareSnapshot> resumeShare(String shareId);
+
+    /**
      * Возвращает снимки всех известных локальных раздач, включая приостановленные.
      * Читает текущий каталог раздач без сканирования shared.
      */
