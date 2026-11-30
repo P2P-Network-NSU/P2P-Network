@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
+import ru.nsu.p2p.common.transfer.ShareSnapshot;
 
 class ShareSessionCatalogTest {
 
@@ -103,6 +104,28 @@ class ShareSessionCatalogTest {
 
         second.stop();
         assertTrue(catalog.getActiveFileIds().isEmpty());
+    }
+
+    @Test
+    void listsActiveAndStoppedSharesAndPreservesEarlierSnapshots() {
+        SharedFile file = sampleFile();
+        ShareSession first = new ShareSession("share-1", file);
+        ShareSession second = new ShareSession("share-2", file);
+        catalog.register(first);
+        catalog.register(second);
+        second.stop();
+
+        List<ShareSnapshot> beforeResume = catalog.listShares();
+        ShareSnapshot stopped = second.snapshot();
+
+        assertEquals(2, beforeResume.size());
+        assertTrue(beforeResume.contains(first.snapshot()));
+        assertTrue(beforeResume.contains(stopped));
+
+        second.resume();
+
+        assertTrue(beforeResume.contains(stopped));
+        assertTrue(catalog.listShares().contains(second.snapshot()));
     }
 
     private static SharedFile sampleFile() {

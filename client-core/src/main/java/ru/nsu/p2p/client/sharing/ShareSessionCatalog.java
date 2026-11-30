@@ -1,11 +1,13 @@
 package ru.nsu.p2p.client.sharing;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.stream.Collectors;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
+import ru.nsu.p2p.common.transfer.ShareSnapshot;
 import ru.nsu.p2p.common.transfer.ShareState;
 
 /**
@@ -64,4 +66,9 @@ final class ShareSessionCatalog {
             .collect(Collectors.toSet());
     }
 
+    List<ShareSnapshot> listShares() {
+        return catalog.values().stream()
+            .map(ShareSession::snapshot)
+            .toList();
+    }
 }
