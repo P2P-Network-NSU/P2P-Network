@@ -1,6 +1,7 @@
 package ru.nsu.p2p.client.sharing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,11 +9,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.common.error.ClientOperationException;
+import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
 import ru.nsu.p2p.common.transfer.ShareSnapshot;
+import ru.nsu.p2p.common.transfer.ShareState;
 
 class ShareSessionCatalogTest {
 
@@ -126,6 +130,61 @@ class ShareSessionCatalogTest {
 
         assertTrue(beforeResume.contains(stopped));
         assertTrue(catalog.listShares().contains(second.snapshot()));
+    }
+
+    @Test
+    void controlsOnlyTheShareSelectedById() {
+        SharedFile file = sampleFile();
+        ShareSession first = new ShareSession("share-1", file);
+        ShareSession second = new ShareSession("share-2", file);
+        catalog.register(first);
+        catalog.register(second);
+        LocalShareService service = new LocalShareService(catalog);
+
+        ShareSnapshot stopped = service.stopShare("share-2").toCompletableFuture().join();
+
+        assertEquals("share-2", stopped.shareId());
+        assertEquals(ShareState.STOPPED, stopped.state());
+        assertEquals(1, stopped.revision());
+        assertEquals(ShareState.SHARING, first.getState());
+
+        ShareSnapshot resumed = service.resumeShare("share-2").toCompletableFuture().join();
+
+        assertEquals("share-2", resumed.shareId());
+        assertEquals(ShareState.SHARING, resumed.state());
+        assertEquals(2, resumed.revision());
+    }
+
+    @Test
+    void unknownShareCompletesWithNotFound() {
+        LocalShareService service = new LocalShareService(catalog);
+
+        var result = service.stopShare("unknown");
+
+        CompletionException failure = assertThrows(
+            CompletionException.class, () -> result.toCompletableFuture().join()
+        );
+        ClientOperationException cause =
+            assertInstanceOf(ClientOperationException.class, failure.getCause());
+        assertEquals(ErrorCode.NOT_FOUND, cause.getError().code());
+    }
+
+    @Test
+    void invalidShareIdCompletesWithInvalidArgumentForBothCommands() {
+        LocalShareService service = new LocalShareService(catalog);
+
+        var stopResult = service.stopShare(null);
+        var resumeResult = service.resumeShare("   ");
+
+        for (var result : List.of(stopResult, resumeResult)) {
+            CompletionException failure = assertThrows(
+                CompletionException.class,
+                () -> result.toCompletableFuture().join()
+            );
+            ClientOperationException cause =
+                assertInstanceOf(ClientOperationException.class, failure.getCause());
+            assertEquals(ErrorCode.INVALID_ARGUMENT, cause.getError().code());
+        }
     }
 
     private static SharedFile sampleFile() {
