@@ -27,11 +27,13 @@ final class ShareSession {
         this.revision = 0;
     }
 
-    synchronized void resume() {
+    synchronized ShareSnapshot resume() {
         if (state == ShareState.STOPPED) {
             state = ShareState.SHARING;
             revision++;
         }
+
+        return snapshot();
     }
 
     String getShareId() {
@@ -60,10 +62,12 @@ final class ShareSession {
         );
     }
 
-    synchronized void stop() {
+    synchronized ShareSnapshot stop() {
         if (state == ShareState.SHARING) {
             state = ShareState.STOPPED;
             revision++;
         }
+
+        return snapshot();
     }
 }

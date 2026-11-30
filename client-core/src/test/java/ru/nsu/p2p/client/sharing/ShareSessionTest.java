@@ -88,6 +88,36 @@ class ShareSessionTest {
         assertEquals(2, resumed.revision());
     }
 
+    @Test
+    void stopReturnsSnapshotOfItsOwnTransition() {
+        ShareSession session = new ShareSession("share-1", sampleFile());
+
+        ShareSnapshot stopped = session.stop();
+        ShareSnapshot stoppedAgain = session.stop();
+        session.resume();
+
+        assertEquals("share-1", stopped.shareId());
+        assertEquals(ShareState.STOPPED, stopped.state());
+        assertEquals(1, stopped.revision());
+        assertEquals(stopped, stoppedAgain);
+        assertEquals(ShareState.SHARING, session.getState());
+    }
+
+    @Test
+    void resumeReturnsSnapshotOfItsOwnTransition() {
+        ShareSession session = new ShareSession("share-1", sampleFile());
+        session.stop();
+
+        ShareSnapshot resumed = session.resume();
+        ShareSnapshot resumedAgain = session.resume();
+        session.stop();
+
+        assertEquals(ShareState.SHARING, resumed.state());
+        assertEquals(2, resumed.revision());
+        assertEquals(resumed, resumedAgain);
+        assertEquals(ShareState.STOPPED, session.getState());
+    }
+
     private static SharedFile sampleFile() {
         String hash = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
         FileManifest manifest = new FileManifest(
