@@ -1,9 +1,12 @@
 package ru.nsu.p2p.client.sharing;
 
+import java.io.IOException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executor;
 import java.util.function.Function;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.common.error.ClientOperationException;
@@ -14,14 +17,19 @@ import ru.nsu.p2p.common.transfer.ShareSnapshot;
 final class LocalShareService {
 
     private final ShareSessionCatalog catalog;
-    LocalShareService(ShareSessionCatalog catalog) {
-        if (catalog == null) {
+    private final SharedDirectoryScanner scanner;
+    private final Executor fileExecutor;
+
+    LocalShareService(ShareSessionCatalog catalog, SharedDirectoryScanner scanner, Executor fileExecutor) {
+        if (catalog == null || scanner == null || fileExecutor == null) {
             throw ClientOperationExceptions.createInvalidArgumentException(
-                "Передан невалидный catalog в конструктор LocalShareService"
+                "Переданы невалидные аргументы в конструктор LocalShareService"
             );
         }
 
-       this.catalog = catalog;
+        this.catalog = catalog;
+        this.fileExecutor = fileExecutor;
+        this.scanner = scanner;
    }
 
     CompletionStage<ShareSnapshot> stopShare(String shareId) {
@@ -38,6 +46,17 @@ final class LocalShareService {
 
     Set<String> getActiveFileIds() {
         return catalog.getActiveFileIds();
+    }
+
+    CompletionStage<List<ShareSnapshot>> refreshShares() {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                scanner.refresh();
+                return catalog.listShares();
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        }, fileExecutor);
     }
 
     private CompletionStage<ShareSnapshot> withShareSession(

@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.sharing;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -18,7 +19,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Queue;
 import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -32,6 +35,8 @@ import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
+import ru.nsu.p2p.common.transfer.ShareSnapshot;
+import ru.nsu.p2p.common.transfer.ShareState;
 
 class LocalShareRegistrarTest {
 
@@ -90,8 +95,8 @@ class LocalShareRegistrarTest {
 
         PeerAddress address = new PeerAddress("127.0.0.1", 45511);
         // хз зачем этот тут, вроде и без моков работает
-//        PeerInfo peer = mock(PeerInfo.class);
-//        when(peer.address()).thenReturn(address);
+        // PeerInfo peer = mock(PeerInfo.class);
+        // when(peer.address()).thenReturn(address);
         PeerInfo peer = new PeerInfo("1", address, Instant.now());
 
         Http3PeerServer server = new Http3PeerServer(address, provider);
@@ -182,5 +187,46 @@ class LocalShareRegistrarTest {
         assertArrayEquals(new byte[] {'a'}, provider.readChunk(SHA256_OF_A, 0));
         verify(observedRegistrar, times(2))
             .register(path, "a.txt", "", "application/octet-stream");
+    }
+
+    @Test
+    void refreshScansOnExecutorAndPreservesPausedShare() throws IOException {
+        Queue<Runnable> tasks = new ArrayDeque<>();
+        SharedDirectoryScanner scanner = new SharedDirectoryScanner(sharedDirectory, registrar);
+        LocalShareService service = new LocalShareService(catalog, scanner, tasks::add);
+
+        Files.write(sharedDirectory.resolve("a.txt"), new byte[] {'a'});
+
+        var firstRefresh = service.refreshShares().toCompletableFuture();
+
+        assertFalse(firstRefresh.isDone());
+        assertTrue(catalog.listShares().isEmpty());
+
+        tasks.remove().run();
+
+        var shares = firstRefresh.join();
+        assertEquals(1, shares.size());
+        ShareSnapshot active = shares.get(0);
+        assertEquals("a.txt", active.fileName());
+        assertEquals(ShareState.SHARING, active.state());
+
+        ShareSnapshot stopped = service.stopShare(active.shareId()).toCompletableFuture().join();
+
+        var secondRefresh = service.refreshShares().toCompletableFuture();
+        tasks.remove().run();
+
+        assertEquals(List.of(stopped), secondRefresh.join());
+    }
+
+    @Test
+    void refreshCompletesExceptionallyWhenDirectoryDisappears() throws IOException {
+        SharedDirectoryScanner scanner = new SharedDirectoryScanner(sharedDirectory, registrar);
+        LocalShareService service = new LocalShareService(catalog, scanner, Runnable::run);
+        Files.delete(sharedDirectory);
+
+        var result = service.refreshShares().toCompletableFuture();
+
+        CompletionException failure = assertThrows(CompletionException.class, result::join);
+        assertInstanceOf(IOException.class, failure.getCause());
     }
 }

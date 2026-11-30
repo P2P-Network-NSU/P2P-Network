@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import static org.mockito.Mockito.mock;
+
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -21,6 +23,11 @@ import ru.nsu.p2p.common.transfer.ShareState;
 class ShareSessionCatalogTest {
 
     private final ShareSessionCatalog catalog = new ShareSessionCatalog();
+    private final LocalShareService service = new LocalShareService(
+        catalog,
+        mock(SharedDirectoryScanner.class),
+        Runnable::run
+    );
 
     @Test
     void findsRegisteredSessionByShareId() {
@@ -139,7 +146,6 @@ class ShareSessionCatalogTest {
         ShareSession second = new ShareSession("share-2", file);
         catalog.register(first);
         catalog.register(second);
-        LocalShareService service = new LocalShareService(catalog);
 
         ShareSnapshot stopped = service.stopShare("share-2").toCompletableFuture().join();
 
@@ -157,8 +163,6 @@ class ShareSessionCatalogTest {
 
     @Test
     void unknownShareCompletesWithNotFound() {
-        LocalShareService service = new LocalShareService(catalog);
-
         var result = service.stopShare("unknown");
 
         CompletionException failure = assertThrows(
@@ -171,7 +175,6 @@ class ShareSessionCatalogTest {
 
     @Test
     void invalidShareIdCompletesWithInvalidArgumentForBothCommands() {
-        LocalShareService service = new LocalShareService(catalog);
 
         var stopResult = service.stopShare(null);
         var resumeResult = service.resumeShare("   ");
@@ -191,7 +194,6 @@ class ShareSessionCatalogTest {
     void stoppedShareRemainsVisibleToUiAndLeavesHeartbeat() {
         ShareSession session = new ShareSession("share-1", sampleFile());
         catalog.register(session);
-        LocalShareService service = new LocalShareService(catalog);
         String fileId = session.getFile().manifest().fileId();
 
         assertEquals(Set.of(fileId), service.getActiveFileIds());
