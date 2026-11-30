@@ -25,6 +25,7 @@ class P2PClientCoreManualServerTest {
             new PeerAddress("127.0.0.1", 6881),
             "client-" + UUID.randomUUID(),
             Path.of(System.getProperty("java.io.tmpdir")),
+            Path.of("/tmp/shared"),
             5_000,
             5_000,
             5_000,
