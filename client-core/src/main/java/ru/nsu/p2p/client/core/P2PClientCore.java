@@ -123,6 +123,23 @@ public class P2PClientCore implements
         }
     }
 
+    private static RuntimeException attemptCleanup(
+        RuntimeException firstFailure,
+        Runnable cleanup
+    ) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException cleanupFailure) {
+            if (firstFailure == null) {
+                return cleanupFailure;
+            }
+            if (cleanupFailure != firstFailure) {
+                firstFailure.addSuppressed(cleanupFailure);
+            }
+        }
+        return firstFailure;
+    }
+
     @Override
     public CompletionStage<Void> start(ClientSettings settings) {
         validateSettings(settings);
@@ -180,19 +197,21 @@ public class P2PClientCore implements
             updateStatus(ConnectionState.STOPPED, false, null);
         }
 
-        try {
-            if (hbToStop != null) {
-                hbToStop.stop();
-            }
-            if (gatewayToClose != null) {
-                gatewayToClose.close();
-            }
-        } finally {
-            if (fileExecutorToStop != null) {
-                fileExecutorToStop.shutdown();
-            }
+        RuntimeException failure = null;
+
+        if (hbToStop != null) {
+            failure = attemptCleanup(failure, hbToStop::stop);
+        }
+        if (gatewayToClose != null) {
+            failure = attemptCleanup(failure, gatewayToClose::close);
+        }
+        if (fileExecutorToStop != null) {
+            failure = attemptCleanup(failure, fileExecutorToStop::shutdown);
         }
 
+        if (failure != null) {
+            return CompletableFuture.failedFuture(failure);
+        }
         return CompletableFuture.completedFuture(null);
     }
 
@@ -353,18 +372,21 @@ public class P2PClientCore implements
             try {
                 shareService = LocalShareService.create(settings.sharedDirectory(), executor);
                 manager.start(heartbeatInterval);
-            } catch (RuntimeException e) {
-                try {
-                    manager.stop();
-                    gateway.close();
-                    this.trackerGateway = null;
-                    this.lifecycleState = LifecycleState.STOPPED;
-                    OperationError error = extractOperationError(e);
-                    updateStatus(ConnectionState.OFFLINE, false, error);
-                    throw e;
-                } finally {
-                    executor.shutdown();
-                }
+            } catch (RuntimeException startFailure) {
+                this.trackerGateway = null;
+                this.lifecycleState = LifecycleState.STOPPED;
+
+                attemptCleanup(startFailure, manager::stop);
+                attemptCleanup(startFailure, gateway::close);
+                attemptCleanup(startFailure, executor::shutdown);
+
+                updateStatus(
+                        ConnectionState.OFFLINE,
+                        false,
+                        extractOperationError(startFailure)
+                );
+
+                throw startFailure;
             }
 
             this.heartbeatManager = manager;
@@ -392,12 +414,13 @@ public class P2PClientCore implements
             }
         }
 
-        gateway.close();
+        ClientOperationException failure =
+                cause instanceof ClientOperationException clientFailure
+                        ? clientFailure
+                        : new ClientOperationException(error, cause);
 
-        if (cause instanceof ClientOperationException clientException) {
-            throw clientException;
-        }
-        throw new ClientOperationException(error, cause);
+        attemptCleanup(failure, gateway::close);
+        throw failure;
     }
 
     private TrackerGateway requireRunningGateway() {

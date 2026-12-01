@@ -1,5 +1,7 @@
 package ru.nsu.p2p.client.core;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -10,6 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -18,6 +21,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -253,5 +258,51 @@ class P2PClientCoreTest {
         assertEquals(ShareState.SHARING, resumed.state());
         assertEquals(stopped.revision() + 1, resumed.revision());
         assertEquals(List.of(resumed), core.listShares().toCompletableFuture().join());
+    }
+
+    @Test
+    void failedCleanupPreservesStartErrorAndAllowsRetry(@TempDir Path root)
+            throws IOException {
+        Path cache = Files.createDirectory(root.resolve("cache"));
+        Path shared = root.resolve("shared"); // При первой попытке папки ещё нет.
+
+        ClientSettings settings = new ClientSettings(
+                new PeerAddress("localhost", 45500),
+                new PeerAddress("127.0.0.1", 6881),
+                "peer-1", cache, shared, 5_000, 5_000, 5_000, 10
+        );
+
+        TrackerGateway retryGateway = mock(TrackerGateway.class);
+        var gateways = new ArrayDeque<>(List.of(gateway, retryGateway));
+        core = new P2PClientCore(eventDispatcher, ignored -> gateways.removeFirst());
+
+        when(gateway.register(any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+
+        var closeFailure = new IllegalStateException("Ошибка закрытия шлюза");
+        doThrow(closeFailure).when(gateway).close();
+
+        CompletionException wrapper = assertThrows(
+                CompletionException.class,
+                () -> core.start(settings).toCompletableFuture().join()
+        );
+
+        ClientOperationException startFailure =
+                assertInstanceOf(ClientOperationException.class, wrapper.getCause());
+        assertEquals(ErrorCode.INVALID_ARGUMENT, startFailure.getError().code());
+        assertTrue(Arrays.asList(startFailure.getSuppressed()).contains(closeFailure));
+
+        Files.createDirectory(shared);
+        when(retryGateway.register(any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(retryGateway.heartbeat(any(), any()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+
+        core.start(settings).toCompletableFuture().join();
+
+        assertEquals(
+                ConnectionState.ONLINE,
+                core.getStatus().toCompletableFuture().join().trackerConnectionState()
+        );
     }
 }
