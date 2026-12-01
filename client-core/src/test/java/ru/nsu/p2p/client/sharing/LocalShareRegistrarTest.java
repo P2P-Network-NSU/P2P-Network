@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -228,5 +229,27 @@ class LocalShareRegistrarTest {
 
         CompletionException failure = assertThrows(CompletionException.class, result::join);
         assertInstanceOf(IOException.class, failure.getCause());
+    }
+
+    @Test
+    void providerCreatedByServiceSeesPauseAndResume() throws IOException {
+        byte[] content = {11, 22, 33};
+        Files.write(sharedDirectory.resolve("sample.bin"), content);
+
+        LocalShareService service = LocalShareService.create(sharedDirectory, Runnable::run);
+        SharedFileProvider provider = service.fileProvider();
+
+        var shares = service.refreshShares().toCompletableFuture().join();
+        assertEquals(1, shares.size());
+        var share = shares.get(0);
+
+        assertArrayEquals(content, provider.readChunk(share.fileId(), 0));
+
+        service.stopShare(share.shareId()).toCompletableFuture().join();
+        assertTrue(provider.getManifest(share.fileId()).isEmpty());
+        assertNull(provider.readChunk(share.fileId(), 0));
+
+        service.resumeShare(share.shareId()).toCompletableFuture().join();
+        assertArrayEquals(content, provider.readChunk(share.fileId(), 0));
     }
 }

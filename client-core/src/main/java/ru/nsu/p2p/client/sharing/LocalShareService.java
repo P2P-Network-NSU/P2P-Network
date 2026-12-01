@@ -24,6 +24,7 @@ public final class LocalShareService {
     private final ShareSessionCatalog catalog;
     private final SharedDirectoryScanner scanner;
     private final Executor fileExecutor;
+    private final SharedFileProvider fileProvider;
 
     LocalShareService(ShareSessionCatalog catalog, SharedDirectoryScanner scanner, Executor fileExecutor) {
         if (catalog == null || scanner == null || fileExecutor == null) {
@@ -35,6 +36,7 @@ public final class LocalShareService {
         this.catalog = catalog;
         this.fileExecutor = fileExecutor;
         this.scanner = scanner;
+        this.fileProvider = new CatalogSharedFileProvider(catalog, new SharedFileReader());
    }
 
    public static LocalShareService create(Path sharedDirectory, Executor fileExecutor) {
@@ -76,6 +78,10 @@ public final class LocalShareService {
                 throw new CompletionException(e);
             }
         }, fileExecutor);
+    }
+
+    public SharedFileProvider fileProvider() {
+        return fileProvider;
     }
 
     private CompletionStage<ShareSnapshot> withShareSession(
