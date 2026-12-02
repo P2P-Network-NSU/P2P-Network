@@ -1,5 +1,6 @@
 package ru.nsu.p2p.client.core;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -35,6 +36,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.nsu.p2p.client.event.ClientEventDispatcher;
+import ru.nsu.p2p.client.peer.PeerServerControl;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
 import ru.nsu.p2p.common.client.ClientSettings;
 import ru.nsu.p2p.common.client.ClientStatusSnapshot;
@@ -304,5 +306,39 @@ class P2PClientCoreTest {
                 ConnectionState.ONLINE,
                 core.getStatus().toCompletableFuture().join().trackerConnectionState()
         );
+    }
+
+    @Test
+    void reportsPeerServerRunningOnlyAfterItHasStarted() {
+        PeerServerControl server = mock(PeerServerControl.class);
+        CompletableFuture<Void> serverStarted = new CompletableFuture<>();
+
+        when(server.start()).thenReturn(serverStarted);
+        when(server.stop()).thenReturn(CompletableFuture.completedFuture(null));
+        when(gateway.register(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        core = new P2PClientCore(
+            eventDispatcher,
+            settings -> gateway,
+            (address, provider) -> server
+        );
+
+        var started = core.start(VALID_SETTINGS).toCompletableFuture();
+
+        assertFalse(started.isDone());
+        assertFalse(core.getStatus().toCompletableFuture().join().peerServerRunning());
+
+        serverStarted.complete(null);
+        started.join();
+
+        assertTrue(core.getStatus().toCompletableFuture().join().peerServerRunning());
+
+        core.shutdown().toCompletableFuture().join();
+
+        verify(server).stop();
+        assertFalse(core.getStatus().toCompletableFuture().join().peerServerRunning());
     }
 }
