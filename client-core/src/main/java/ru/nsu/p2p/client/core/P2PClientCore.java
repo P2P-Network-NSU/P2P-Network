@@ -269,7 +269,7 @@ public class P2PClientCore implements
         HeartbeatManager hbToStop;
         TrackerGateway gatewayToClose;
         ExecutorService fileExecutorToStop;
-        PeerServerControl PSCtoStop;
+        PeerServerControl serverToStop;
 
         synchronized (lifecycleLock) {
             if (lifecycleState == LifecycleState.STOPPED) {
@@ -282,7 +282,7 @@ public class P2PClientCore implements
             gatewayToClose = this.trackerGateway;
             this.trackerGateway = null;
             fileExecutorToStop = this.fileExecutor;
-            PSCtoStop = this.peerServer;
+            serverToStop = this.peerServer;
             this.fileExecutor = null;
             this.shareService = null;
             this.peerServer = null;
@@ -301,10 +301,43 @@ public class P2PClientCore implements
             failure = attemptCleanup(failure, fileExecutorToStop::shutdown);
         }
 
-        if (failure != null) {
-            return CompletableFuture.failedFuture(failure);
+        return finishCleanupWithPeerServer(serverToStop, failure);
+
+    }
+
+    private static CompletionStage<Void> finishCleanupWithPeerServer(
+        PeerServerControl server,
+        RuntimeException previousFailure
+    ) {
+        CompletionStage<Void> stopped;
+
+        try {
+            stopped = server == null
+                ? CompletableFuture.completedFuture(null)
+                : server.stop();
+        } catch (RuntimeException stopFailure) {
+            stopped = CompletableFuture.failedFuture(stopFailure);
         }
-        return PSCtoStop.stop();
+
+        return stopped.<Void>handle((ignored, stopFailure) -> {
+            Throwable cause = stopFailure;
+            if (cause instanceof CompletionException && cause.getCause() != null) {
+                cause = cause.getCause();
+            }
+
+            if (previousFailure != null) {
+                if (cause != null && cause != previousFailure) {
+                    previousFailure.addSuppressed(cause);
+                }
+                throw previousFailure;
+            }
+
+            if (cause != null) {
+                throw new CompletionException(cause);
+            }
+
+            return null;
+        });
     }
 
     @Override
