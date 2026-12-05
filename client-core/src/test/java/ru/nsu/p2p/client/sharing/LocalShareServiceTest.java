@@ -2,9 +2,12 @@ package ru.nsu.p2p.client.sharing;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -13,9 +16,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import ru.nsu.p2p.common.error.ClientOperationException;
+import ru.nsu.p2p.common.error.ErrorCode;
+import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.transfer.PublishRequest;
 
@@ -49,5 +56,39 @@ class LocalShareServiceTest {
 
         assertEquals(stopped, publication.join());
         assertEquals(List.of(stopped), service.listShares().toCompletableFuture().join());
+    }
+
+    @Test
+    void failedPublicationCanBeRetriedWithTheSameLocalShare(@TempDir Path shared)
+        throws IOException {
+        var publisher = mock(ManifestPublisher.class);
+        var service = LocalShareService.create(shared, Runnable::run, publisher);
+
+        Path file = Files.writeString(shared.resolve("book.txt"), "chapter one");
+        var request = new PublishRequest(file, "Учебник по ОС", "Материалы курса");
+        var trackerFailure = new ClientOperationException(
+            new OperationError(ErrorCode.TRACKER_UNAVAILABLE, "Трекер недоступен", true)
+        );
+
+        when(publisher.publish(any(FileManifest.class),
+            eq(request.title()), eq(request.description())))
+            .thenReturn(CompletableFuture.failedFuture(trackerFailure))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        var failure = assertThrows(CompletionException.class,
+            () -> service.publish(request).toCompletableFuture().join());
+        assertSame(trackerFailure, failure.getCause());
+
+        var sharesAfterFailure = service.listShares().toCompletableFuture().join();
+        assertEquals(1, sharesAfterFailure.size());
+        var original = sharesAfterFailure.getFirst();
+
+        var published = service.publish(request).toCompletableFuture().join();
+
+        assertEquals(original.shareId(), published.shareId());
+        assertEquals(List.of(published), service.listShares().toCompletableFuture().join());
+        verify(publisher, times(2)).publish(
+            any(FileManifest.class), eq(request.title()), eq(request.description())
+        );
     }
 }
