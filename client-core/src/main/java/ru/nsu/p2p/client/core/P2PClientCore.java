@@ -194,7 +194,12 @@ public class P2PClientCore implements
             try {
                 run.gateway = gatewayFactory.apply(settings);
                 run.files = Executors.newSingleThreadExecutor();
-                run.sharing = LocalShareService.create(settings.sharedDirectory(), run.files);
+                run.sharing = LocalShareService.create(
+                    settings.sharedDirectory(),
+                    run.files,
+                    (manifest, title, description) ->
+                        run.gateway.publish(settings.peerId(), manifest, title, description)
+                );
                 run.server = peerServerFactory.apply(settings.advertisedPeerAddress(), run.sharing.fileProvider());
                 run.peerReady = startPeer(run.server);
                 ready = run.peerReady;

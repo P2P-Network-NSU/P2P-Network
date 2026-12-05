@@ -26,6 +26,7 @@ import java.util.Queue;
 import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mock;
 import ru.nsu.p2p.client.file.hashes.Sha256FileHashProvider;
 import ru.nsu.p2p.client.file.manifest.ManifestBuilder;
 import ru.nsu.p2p.client.peer.http.client.Http3PeerTransfer;
@@ -168,7 +169,7 @@ class LocalShareRegistrarTest {
     void refreshScansOnExecutorAndPreservesPausedShare() throws IOException {
         Queue<Runnable> tasks = new ArrayDeque<>();
         SharedDirectoryScanner scanner = new SharedDirectoryScanner(sharedDirectory, registrar);
-        LocalShareService service = new LocalShareService(catalog, scanner, tasks::add);
+        LocalShareService service = new LocalShareService(catalog, scanner, tasks::add, mock(ManifestPublisher.class), registrar);
 
         Files.write(sharedDirectory.resolve("a.txt"), new byte[] {'a'});
 
@@ -196,7 +197,7 @@ class LocalShareRegistrarTest {
     @Test
     void refreshCompletesExceptionallyWhenDirectoryDisappears() throws IOException {
         SharedDirectoryScanner scanner = new SharedDirectoryScanner(sharedDirectory, registrar);
-        LocalShareService service = new LocalShareService(catalog, scanner, Runnable::run);
+        LocalShareService service = new LocalShareService(catalog, scanner, Runnable::run, mock(ManifestPublisher.class), registrar);
         Files.delete(sharedDirectory);
 
         var result = service.refreshShares().toCompletableFuture();
@@ -210,7 +211,7 @@ class LocalShareRegistrarTest {
         byte[] content = {11, 22, 33};
         Files.write(sharedDirectory.resolve("sample.bin"), content);
 
-        LocalShareService service = LocalShareService.create(sharedDirectory, Runnable::run);
+        LocalShareService service = LocalShareService.create(sharedDirectory, Runnable::run, mock(ManifestPublisher.class));
         SharedFileProvider provider = service.fileProvider();
 
         var shares = service.refreshShares().toCompletableFuture().join();

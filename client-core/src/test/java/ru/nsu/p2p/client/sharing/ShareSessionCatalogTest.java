@@ -26,7 +26,9 @@ class ShareSessionCatalogTest {
     private final LocalShareService service = new LocalShareService(
         catalog,
         mock(SharedDirectoryScanner.class),
-        Runnable::run
+        Runnable::run,
+        mock(ManifestPublisher.class),
+        mock(LocalShareRegistrar.class)
     );
 
     @Test

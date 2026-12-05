@@ -24,9 +24,22 @@ public final class LocalShareService implements ShareService{
     private final SharedDirectoryScanner scanner;
     private final Executor fileExecutor;
     private final SharedFileProvider fileProvider;
+    private final ManifestPublisher manifestPublisher;
+    private final LocalShareRegistrar registrar;
 
-    LocalShareService(ShareSessionCatalog catalog, SharedDirectoryScanner scanner, Executor fileExecutor) {
-        if (catalog == null || scanner == null || fileExecutor == null) {
+    LocalShareService(
+        ShareSessionCatalog catalog,
+        SharedDirectoryScanner scanner,
+        Executor fileExecutor,
+        ManifestPublisher publisher,
+        LocalShareRegistrar registrar
+    ) {
+        if (catalog == null
+            || scanner == null
+            || fileExecutor == null
+            || publisher == null
+            || registrar == null
+        ) {
             throw ClientOperationExceptions.createInvalidArgumentException(
                 "Переданы невалидные аргументы в конструктор LocalShareService"
             );
@@ -35,10 +48,16 @@ public final class LocalShareService implements ShareService{
         this.catalog = catalog;
         this.fileExecutor = fileExecutor;
         this.scanner = scanner;
+        this.manifestPublisher = publisher;
+        this.registrar = registrar;
         this.fileProvider = new CatalogSharedFileProvider(catalog, new SharedFileReader());
    }
 
-   public static LocalShareService create(Path sharedDirectory, Executor fileExecutor) {
+   public static LocalShareService create(
+       Path sharedDirectory,
+       Executor fileExecutor,
+       ManifestPublisher publisher
+   ) {
        ShareSessionCatalog catalog = new ShareSessionCatalog();
        LocalShareRegistrar registrar = new LocalShareRegistrar(
            new ManifestBuilder(new Sha256FileHashProvider()),
@@ -49,19 +68,50 @@ public final class LocalShareService implements ShareService{
            registrar
        );
 
-       return new LocalShareService(catalog, scanner, fileExecutor);
+       return new LocalShareService(catalog, scanner, fileExecutor, publisher, registrar);
    }
 
     @Override
     public CompletionStage<ShareSnapshot> publish(PublishRequest request) {
-//        return CompletableFuture
-//            .supplyAsync(() -> prepareShare(request), fileExecutor)
-//            .thenCompose(session -> manifestPublisher.publish(
-//                session.getFile().manifest(),
-//                request.title(),
-//                request.description()
-//            ).thenApply(ignored -> session.snapshot()));
-        return null;
+        if (request == null || request.localPath() == null) {
+            return CompletableFuture.failedFuture(
+                ClientOperationExceptions.createInvalidArgumentException(
+                    "Не указан файл для публикации"
+                )
+            );
+        }
+
+        if (request.title() == null || request.title().isBlank()) {
+            return CompletableFuture.failedFuture(
+                ClientOperationExceptions.createInvalidArgumentException(
+                    "Не указано название раздачи"
+                )
+            );
+        }
+
+        return CompletableFuture
+            .supplyAsync(() -> prepareShare(request), fileExecutor)
+            .thenCompose(session -> publishManifest(session, request));
+    }
+
+    private ShareSession prepareShare(PublishRequest request) {
+        return registrar.getOrRegister(
+            request.localPath(),
+            request.title(),
+            request.description(),
+            "application/octet-stream"
+        );
+    }
+
+    private CompletionStage<ShareSnapshot> publishManifest(
+        ShareSession session,
+        PublishRequest request
+    ) {
+        return manifestPublisher.publish(
+            session.getFile().manifest(),
+            request.title(),
+            request.description()
+        ).thenApply(ignored -> session.snapshot());
     }
 
     @Override
