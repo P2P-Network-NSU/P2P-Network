@@ -16,6 +16,7 @@ import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
+import ru.nsu.p2p.common.protocol.ProtocolRules;
 
 class DownloadSessionTest {
 
@@ -72,5 +73,33 @@ class DownloadSessionTest {
 
         assertEquals(savedFile, session.finish());
         verify(assembler).finish();
+    }
+
+    @Test
+    void countsOnlyBytesAcceptedByAssembler() {
+        var assembler = mock(ChunkAssembler.class);
+        var session = new DownloadSession(assembler);
+
+        byte[] first = new byte[Math.toIntExact(ProtocolRules.CHUNK_SIZE_BYTES)];
+        byte[] tail = {10, 20, 30};
+        var writeFailure = new ClientOperationException(
+            new OperationError(ErrorCode.IO_ERROR, "Не удалось записать чанк", false)
+        );
+
+        when(assembler.acceptChunk(0, first)).thenReturn(true);
+        when(assembler.acceptChunk(1, tail))
+            .thenThrow(writeFailure)
+            .thenReturn(true);
+
+        assertEquals(0L, session.verifiedBytes());
+
+        session.acceptChunk(0, first);
+        assertEquals((long) first.length, session.verifiedBytes());
+
+        assertThrows(ClientOperationException.class, () -> session.acceptChunk(1, tail));
+        assertEquals((long) first.length, session.verifiedBytes());
+
+        session.acceptChunk(1, tail);
+        assertEquals((long) first.length + 3, session.verifiedBytes());
     }
 }

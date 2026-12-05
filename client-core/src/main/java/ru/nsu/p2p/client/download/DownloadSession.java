@@ -8,6 +8,7 @@ final class DownloadSession {
 
     private final ChunkAssembler assembler;
     private int nextChunkIndex = 0;
+    private long verifiedBytes = 0L;
 
     DownloadSession(ChunkAssembler assembler) {
         if (assembler == null) {
@@ -37,6 +38,7 @@ final class DownloadSession {
         }
 
         nextChunkIndex++;
+        verifiedBytes += data.length;
     }
 
     synchronized boolean isComplete() {
@@ -45,5 +47,9 @@ final class DownloadSession {
 
     synchronized Path finish() {
         return assembler.finish();
+    }
+
+    synchronized long verifiedBytes() {
+        return verifiedBytes;
     }
 }
