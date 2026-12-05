@@ -139,4 +139,31 @@ class LocalShareServiceTest {
         verify(publisher, times(1))
             .publish(any(FileManifest.class), eq("book.txt"), eq(""));
     }
+
+    @Test
+    void refreshRetriesPublicationAfterTrackerFailure(@TempDir Path shared)
+        throws IOException {
+        var publisher = mock(ManifestPublisher.class);
+        var service = LocalShareService.create(shared, Runnable::run, publisher);
+        Files.writeString(shared.resolve("book.txt"), "chapter one");
+
+        var trackerFailure = new ClientOperationException(
+            new OperationError(ErrorCode.TRACKER_UNAVAILABLE, "Трекер недоступен", true)
+        );
+        when(publisher.publish(any(FileManifest.class), eq("book.txt"), eq("")))
+            .thenReturn(CompletableFuture.failedFuture(trackerFailure))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        var failure = assertThrows(CompletionException.class,
+            () -> service.refreshShares().toCompletableFuture().join());
+        assertSame(trackerFailure, failure.getCause());
+
+        var localShares = service.listShares().toCompletableFuture().join();
+        assertEquals(1, localShares.size());
+
+        var afterRetry = service.refreshShares().toCompletableFuture().join();
+        assertEquals(localShares, afterRetry);
+        verify(publisher, times(2))
+            .publish(any(FileManifest.class), eq("book.txt"), eq(""));
+    }
 }
