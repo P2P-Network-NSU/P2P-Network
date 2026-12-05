@@ -13,7 +13,7 @@ public interface ChunkAssembler {
 
     boolean isComplete();
 
-    Path finish() throws IOException;
+    Path finish();
 
-    void cancel() throws IOException;
+    void cancel();
 }
