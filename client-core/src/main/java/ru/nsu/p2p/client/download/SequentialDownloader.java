@@ -1,8 +1,13 @@
 package ru.nsu.p2p.client.download;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CompletionException;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.peer.PeerTransfer;
+import ru.nsu.p2p.common.error.ClientOperationException;
+import ru.nsu.p2p.common.error.ErrorCode;
+import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.PeerInfo;
 
 final class SequentialDownloader {
@@ -18,16 +23,60 @@ final class SequentialDownloader {
         this.peerTransfer = peerTransfer;
     }
 
-    Path download(DownloadSession session, PeerInfo peer, String fileId) {
-        while (!session.isComplete()) {
-            int index = session.nextChunkIndex();
-            byte[] data = peerTransfer.requestChunk(peer, fileId, index)
-                .toCompletableFuture()
-                .join();
+    Path download(DownloadSession session, List<PeerInfo> peers, String fileId) {
+        var sources = List.copyOf(peers).iterator();
+        ClientOperationException lastSourceFailure = null;
 
-            session.acceptChunk(index, data);
+        while (!session.isComplete() && sources.hasNext()) {
+            PeerInfo peer = sources.next();
+
+            while (!session.isComplete()) {
+                int index = session.nextChunkIndex();
+                byte[] data;
+
+                try {
+                    data = requestChunk(peer, fileId, index);
+                } catch (ClientOperationException e) {
+                    if (!canSwitchPeer(e)) {
+                        throw e;
+                    }
+                    lastSourceFailure = e;
+                    break;
+                }
+
+                session.acceptChunk(index, data);
+            }
         }
 
-        return session.finish();
+        if (session.isComplete()) {
+            return session.finish();
+        }
+
+        var error = new OperationError(
+            ErrorCode.SOURCE_UNAVAILABLE,
+            "Закончились источники для чанка " + session.nextChunkIndex(),
+            true
+        );
+        throw new ClientOperationException(error, lastSourceFailure);
+    }
+
+    private byte[] requestChunk(PeerInfo peer, String fileId, int index) {
+        try {
+            return peerTransfer.requestChunk(peer, fileId, index)
+                .toCompletableFuture()
+                .join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof ClientOperationException failure) {
+                throw failure;
+            }
+            throw e;
+        }
+    }
+
+    private boolean canSwitchPeer(ClientOperationException failure) {
+        return switch (failure.getError().code()) {
+            case CONNECTION_TIMEOUT, SOURCE_UNAVAILABLE, NOT_FOUND -> true;
+            default -> false;
+        };
     }
 }
