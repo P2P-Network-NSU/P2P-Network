@@ -6,9 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.common.error.ClientOperationException;
@@ -58,5 +60,17 @@ class DownloadSessionTest {
 
         assertTrue(session.isComplete());
         assertEquals(1, session.nextChunkIndex());
+    }
+
+    @Test
+    void finishReturnsPathChosenByAssembler() {
+        var assembler = mock(ChunkAssembler.class);
+        var session = new DownloadSession(assembler);
+        Path savedFile = Path.of("downloads", "book (1).pdf");
+
+        when(assembler.finish()).thenReturn(savedFile);
+
+        assertEquals(savedFile, session.finish());
+        verify(assembler).finish();
     }
 }

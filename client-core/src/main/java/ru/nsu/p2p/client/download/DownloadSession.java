@@ -1,5 +1,6 @@
 package ru.nsu.p2p.client.download;
 
+import java.nio.file.Path;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.ChunkAssembler;
 
@@ -42,4 +43,7 @@ final class DownloadSession {
         return assembler.isComplete();
     }
 
+    synchronized Path finish() {
+        return assembler.finish();
+    }
 }
