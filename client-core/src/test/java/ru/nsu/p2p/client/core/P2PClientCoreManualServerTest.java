@@ -25,6 +25,9 @@ import ru.nsu.p2p.common.model.CatalogPage;
 import ru.nsu.p2p.common.model.CatalogQuery;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
+import ru.nsu.p2p.common.transfer.DownloadRequest;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.common.transfer.TransferState;
 
 class P2PClientCoreManualServerTest {
 
@@ -73,7 +76,7 @@ class P2PClientCoreManualServerTest {
     }
 
     @Test
-    @Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
+    //@Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
     @Timeout(120)
     void secondClientFindsPublishedFileAndItsSource(@TempDir Path root) throws Exception {
         var tracker = new PeerAddress("localhost", 45500);
@@ -110,17 +113,21 @@ class P2PClientCoreManualServerTest {
             assertEquals(fileName, manifest.originalName());
             assertEquals(Files.size(file), manifest.sizeBytes());
 
-            PeerInfo sourcePeer = awaitSource(clientB, fileId, settingsA);
+            awaitSource(clientB, fileId, settingsA);
 
-            var transfer = new Http3PeerTransfer(5_000);
-            try {
-                byte[] chunk = transfer.requestChunk(sourcePeer, manifest.fileId(), 0)
-                    .toCompletableFuture().join();
+            Path downloads = Files.createDirectory(root.resolve("downloads-b"));
+            var request = new DownloadRequest(fileId, downloads.toString());
+            var queued = clientB.start(request).toCompletableFuture().join();
 
-                assertArrayEquals(Files.readAllBytes(file), chunk);
-            } finally {
-                transfer.close();
-            }
+            assertEquals(TransferState.QUEUED, queued.state());
+
+            var completed = awaitCompleted(clientB, queued.transferId());
+            assertEquals(downloads, completed.localPath().getParent());
+            assertEquals(Files.size(file), completed.verifiedBytes());
+            assertArrayEquals(
+                Files.readAllBytes(file),
+                Files.readAllBytes(completed.localPath())
+            );
         } finally {
             try {
                 clientB.shutdown().toCompletableFuture().join();
@@ -128,6 +135,27 @@ class P2PClientCoreManualServerTest {
                 clientA.shutdown().toCompletableFuture().join();
             }
         }
+    }
+
+    private static TransferSnapshot awaitCompleted(P2PClientCore core, String transferId)
+        throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        TransferSnapshot snapshot;
+
+        do {
+            snapshot = core.get(transferId).toCompletableFuture().join();
+            switch (snapshot.state()) {
+                case COMPLETED -> {
+                    return snapshot;
+                }
+                case FAILED, CANCELLED, WAITING_FOR_PEERS -> {
+                    return fail("Загрузка не завершилась: " + snapshot);
+                }
+                default -> Thread.sleep(50);
+            }
+        } while (System.nanoTime() < deadline);
+
+        return fail("Истекло время ожидания. Последний снимок: " + snapshot);
     }
 
     private static ClientSettings peerSettings(Path root, PeerAddress tracker, int port)
