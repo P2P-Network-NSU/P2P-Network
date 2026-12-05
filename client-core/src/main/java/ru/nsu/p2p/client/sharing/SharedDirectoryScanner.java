@@ -1,0 +1,56 @@
+package ru.nsu.p2p.client.sharing;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.List;
+import ru.nsu.p2p.client.error.ClientOperationExceptions;
+
+final class SharedDirectoryScanner {
+
+    private final Path sharedDirectory;
+    private final LocalShareRegistrar registrar;
+
+    SharedDirectoryScanner(Path sharedDirectory, LocalShareRegistrar registrar) {
+        if (sharedDirectory == null || registrar == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "некорректные аргументы в конструкторе SharedDirectoryScanner"
+            );
+        }
+        if (!Files.isDirectory(sharedDirectory)) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "sharedDirectory не является директорией"
+            );
+        }
+
+        this.registrar = registrar;
+        this.sharedDirectory = sharedDirectory;
+    }
+
+    synchronized void refresh() throws IOException {
+        List<Path> files = listRegularFiles();
+        for (var filePath : files) {
+            registerIfNew(filePath);
+        }
+    }
+
+    private void registerIfNew(Path filePath) {
+        registrar.getOrRegister(
+            filePath,
+            filePath.getFileName().toString(),
+            "",
+            "application/octet-stream"
+        );
+    }
+
+    private List<Path> listRegularFiles() throws IOException {
+        List<Path> files;
+        try (var stream = Files.list(sharedDirectory)) {
+            files = stream
+                .filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                .toList();
+        }
+        return files;
+    }
+}
