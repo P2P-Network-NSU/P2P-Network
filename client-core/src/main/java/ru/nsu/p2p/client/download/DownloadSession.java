@@ -1,5 +1,5 @@
 package ru.nsu.p2p.client.download;
 
-public class DownloadSession {
+public final class DownloadSession {
 
 }
