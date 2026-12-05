@@ -3,6 +3,7 @@ package ru.nsu.p2p.client.download;
 import java.nio.file.Path;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.ChunkAssembler;
+import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
@@ -19,6 +20,7 @@ final class DownloadSession {
     private int revision;
     private PeerInfo activePeer;
     private Path localPath;
+    private OperationError lastError;
 
     DownloadSession(String transferId, FileManifest manifest, ChunkAssembler assembler) {
         if (assembler == null || transferId == null || transferId.isBlank() || manifest == null) {
@@ -86,7 +88,7 @@ final class DownloadSession {
             0,
             activePeer,
             localPath,
-            null
+            lastError
         );
     }
 
@@ -120,6 +122,17 @@ final class DownloadSession {
 
         activePeer = null;
         state = TransferState.WAITING_FOR_PEERS;
+        revision++;
+    }
+
+    synchronized void fail(OperationError error) {
+        if (state == TransferState.COMPLETED || state == TransferState.FAILED) {
+            return;
+        }
+
+        activePeer = null;
+        lastError = error;
+        state = TransferState.FAILED;
         revision++;
     }
 

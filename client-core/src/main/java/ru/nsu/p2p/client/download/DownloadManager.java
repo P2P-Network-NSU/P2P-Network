@@ -6,13 +6,16 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.client.file.ChunkAssemblerFactory;
+import ru.nsu.p2p.client.peer.PeerTransfer;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
@@ -20,19 +23,29 @@ import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.common.transfer.TransferState;
 
 public final class DownloadManager implements DownloadService {
 
     private final TrackerGateway tracker;
     private final ChunkAssemblerFactory assemblerFactory;
     private final Executor fileExecutor;
+    private final SequentialDownloader downloader;
+    private final Executor downloadExecutor;
 
     public DownloadManager(
         TrackerGateway tracker,
         ChunkAssemblerFactory assemblerFactory,
-        Executor fileExecutor
+        Executor fileExecutor,
+        PeerTransfer peerTransfer,
+        Executor downloadExecutor
     ) {
-        if (tracker == null || assemblerFactory == null || fileExecutor == null) {
+        if (tracker == null
+            || assemblerFactory == null
+            || fileExecutor == null
+            || peerTransfer == null
+            || downloadExecutor == null
+        ) {
             throw ClientOperationExceptions.createInvalidArgumentException(
                 "Не заданы зависимости менеджера загрузок"
             );
@@ -41,6 +54,8 @@ public final class DownloadManager implements DownloadService {
         this.tracker = tracker;
         this.assemblerFactory = assemblerFactory;
         this.fileExecutor = fileExecutor;
+        this.downloader = new SequentialDownloader(peerTransfer);
+        this.downloadExecutor = downloadExecutor;
     }
 
     private final ConcurrentMap<String, DownloadSession> sessions =
@@ -80,8 +95,48 @@ public final class DownloadManager implements DownloadService {
                     request.fileId(), manifest, destination
                 );
                 register(session);
-                return session.snapshot();
+
+                TransferSnapshot queued = session.snapshot();
+                try {
+                    downloadExecutor.execute(() -> runDownload(session, request.fileId()));
+                } catch (RejectedExecutionException e) {
+                    var failure = new OperationError(
+                        ErrorCode.INVALID_STATE,
+                        "Исполнитель загрузок уже остановлен",
+                        false
+                    );
+                    session.fail(failure);
+                    throw new ClientOperationException(failure, e);
+                }
+                return queued;
             }, fileExecutor);
+    }
+
+    private void runDownload(DownloadSession session, String fileId) {
+        try {
+            var sources = tracker.getPeers(fileId).toCompletableFuture().join();
+            downloader.download(session, sources.peers(), fileId);
+        } catch (CompletionException e) {
+            recordFailure(session, e.getCause() == null ? e : e.getCause());
+        } catch (RuntimeException e) {
+            recordFailure(session, e);
+        }
+    }
+
+    private void recordFailure(DownloadSession session, Throwable cause) {
+        if (session.snapshot().state() == TransferState.WAITING_FOR_PEERS) {
+            return;
+        }
+
+        if (cause instanceof ClientOperationException failure) {
+            session.fail(failure.getError());
+        } else {
+            session.fail(new OperationError(
+                ErrorCode.INVALID_STATE,
+                "Непредвиденная ошибка загрузки: " + cause,
+                false
+            ));
+        }
     }
 
     private DownloadSession prepareSession(
