@@ -15,10 +15,12 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.nsu.p2p.client.file.ChunkAssembler;
@@ -26,10 +28,13 @@ import ru.nsu.p2p.client.file.ChunkAssemblerFactory;
 import ru.nsu.p2p.client.peer.PeerTransfer;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
 import ru.nsu.p2p.common.model.FileManifest;
+import ru.nsu.p2p.common.model.PeerAddress;
+import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.model.PeerList;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
 import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.TransferState;
+import ru.nsu.p2p.common.utils.HashUtils;
 
 class DownloadManagerTest {
 
@@ -115,5 +120,62 @@ class DownloadManagerTest {
         assertEquals(TransferState.QUEUED, queued.state());
         assertNull(current.lastError());
         verifyNoInteractions(peerTransfer);
+    }
+
+    @Test
+    void startDownloadsFromTrackerPeerAndExposesCompletedSnapshot(@TempDir Path downloads)
+        throws IOException {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+        var tasks = new ArrayDeque<Runnable>();
+        var manager = new DownloadManager(
+            tracker, factory, Runnable::run, transfer, tasks::addLast
+        );
+
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+        var manifest = new FileManifest(
+            fileId, "book.bin", content.length, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId), "application/octet-stream"
+        );
+        var peer = new PeerInfo(
+            "peer-a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH
+        );
+        Path savedFile = downloads.resolve("book (1).bin");
+
+        when(tracker.getManifest(fileId))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+        when(factory.create(manifest, downloads)).thenReturn(assembler);
+        when(tracker.getPeers(fileId))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(fileId, List.of(peer))
+            ));
+        when(transfer.requestChunk(peer, fileId, 0))
+            .thenReturn(CompletableFuture.completedFuture(content));
+
+        var stored = new AtomicBoolean(false);
+        when(assembler.isComplete()).thenAnswer(call -> stored.get());
+        when(assembler.acceptChunk(0, content)).thenAnswer(call -> {
+            stored.set(true);
+            return true;
+        });
+        when(assembler.finish()).thenReturn(savedFile);
+
+        var request = new DownloadRequest(fileId, downloads.toString());
+        var queued = manager.start(request).toCompletableFuture().join();
+        assertEquals(TransferState.QUEUED, queued.state());
+
+        tasks.removeFirst().run();
+
+        var completed = manager.get(queued.transferId()).toCompletableFuture().join();
+        assertEquals(TransferState.COMPLETED, completed.state());
+        assertEquals(content.length, completed.verifiedBytes());
+        assertEquals(savedFile, completed.localPath());
+        assertNull(completed.activePeer());
+        assertNull(completed.lastError());
+        verify(transfer).requestChunk(peer, fileId, 0);
+        verify(assembler).finish();
     }
 }
