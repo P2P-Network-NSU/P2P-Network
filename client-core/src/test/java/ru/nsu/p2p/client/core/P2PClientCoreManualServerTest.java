@@ -18,14 +18,14 @@ import ru.nsu.p2p.common.model.PeerAddress;
 class P2PClientCoreManualServerTest {
 
     @Test
-    @Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
+    //@Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
     void shouldRegisterOnRealTrackerServerAndSearchCatalog() throws Exception {
         ClientSettings settings = new ClientSettings(
             new PeerAddress("localhost", 45500),
             new PeerAddress("127.0.0.1", 6881),
             "client-" + UUID.randomUUID(),
             Path.of(System.getProperty("java.io.tmpdir")),
-            Path.of("/tmp/shared"),
+            Path.of("/tmp"),
             5_000,
             5_000,
             5_000,
