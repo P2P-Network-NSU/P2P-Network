@@ -7,7 +7,10 @@ import ru.nsu.p2p.client.download.Http3PeerDownloadApi;
 import ru.nsu.p2p.client.peer.http.server.Http3PeerServer;
 import ru.nsu.p2p.client.sharing.DirectorySharedFileProvider;
 import ru.nsu.p2p.common.model.PeerAddress;
+import ru.nsu.p2p.demo.DemoClient;
+import ru.nsu.p2p.demo.DemoMode;
 import ru.nsu.p2p.ui.P2pApplication;
+import ru.nsu.p2p.ui.api.ClientApis;
 
 public final class Main {
 
@@ -17,15 +20,25 @@ public final class Main {
     }
 
     public static void main(String[] args) {
-        P2PClientCore core = new P2PClientCore();
         int peerPort = readPeerPort(args);
-        Path sharedDirectory = resolveSharedDirectory();
+        var demoMode = DemoMode.fromArgs(args);
 
+        if (demoMode.isPresent()) {
+            try (var demo = new DemoClient(demoMode.get())) {
+                var apis = new ClientApis(demo, demo, demo, demo, demo, demo);
+                P2pApplication.launchUi(args, apis, peerPort, true);
+            }
+            return;
+        }
+
+        P2PClientCore core = new P2PClientCore();
+        Path sharedDirectory = resolveSharedDirectory();
         try (
             var downloads = new Http3PeerDownloadApi();
             var peerServer = startPeerServer(peerPort, sharedDirectory)
         ) {
-            P2pApplication.launchUi(args, core, downloads, peerPort);
+            var apis = new ClientApis(core, core, core, core, core, downloads);
+            P2pApplication.launchUi(args, apis, peerPort, false);
         }
     }
 

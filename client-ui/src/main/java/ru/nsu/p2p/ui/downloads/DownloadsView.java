@@ -1,20 +1,22 @@
 package ru.nsu.p2p.ui.downloads;
 
-import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.Separator;
 import javafx.scene.control.TextField;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import ru.nsu.p2p.common.api.PeerDownloadApi;
+import ru.nsu.p2p.common.api.TransferApi;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.model.PeerAddress;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.ui.api.ApiResponses;
 
 import java.nio.file.Path;
-import java.util.concurrent.CompletionException;
 import java.util.regex.Pattern;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
@@ -36,10 +38,14 @@ public class DownloadsView {
     private final BooleanProperty downloading;
 
     private final PeerDownloadApi downloadApi;
+    private final TransferApi transferApi;
     private final Path downloadDirectory;
+    private final Label transferStatus = new Label("Получение списка загрузок…");
+    private TransferSnapshot latestTransfer;
 
-    public DownloadsView(PeerDownloadApi downloadApi, Path downloadDirectory) {
+    public DownloadsView(PeerDownloadApi downloadApi, TransferApi transferApi, Path downloadDirectory) {
         this.downloadApi = downloadApi;
+        this.transferApi = transferApi;
         this.downloadDirectory = downloadDirectory;
 
         Label title = new Label("Загрузки");
@@ -83,7 +89,10 @@ public class DownloadsView {
                 nameFile,
                 new HBox(peerIp, new Label(" : "), peerPort),
                 downloadButton,
-                statusLabel
+                statusLabel,
+                new Separator(),
+                new Label("Загрузки из каталога"),
+                transferStatus
         );
         view.getStyleClass().add("downloads-view");
 
@@ -92,6 +101,30 @@ public class DownloadsView {
 
     public Parent getView() {
         return root;
+    }
+
+    public void refreshTransfers() {
+        ApiResponses.request(transferApi::list, (transfers, error) -> {
+            if (error != null) {
+                transferStatus.setText("Ошибка списка загрузок. " + ApiResponses.message(error));
+            } else if (!transfers.isEmpty()) {
+                showTransfer(transfers.getFirst());
+            } else if (latestTransfer == null) {
+                transferStatus.setText("Загрузок из каталога пока нет");
+            }
+        });
+    }
+
+    public void showTransfer(TransferSnapshot transfer) {
+        if (latestTransfer != null && latestTransfer.transferId().equals(transfer.transferId())
+                && latestTransfer.revision() > transfer.revision()) {
+            return;
+        }
+        latestTransfer = transfer;
+
+        long progress = transfer.totalBytes() == 0 ? 0
+            : Math.round(100.0 * transfer.verifiedBytes() / transfer.totalBytes());
+        transferStatus.setText(transfer.fileName() + " · " + transfer.state() + " · " + progress + "%");
     }
 
     private void startDownload() {
@@ -125,12 +158,7 @@ public class DownloadsView {
         downloading.set(true);
         statusLabel.setText("Скачивается " + file + " с " + ip + ":" + port + "…");
 
-        try {
-            downloadApi.download(peer, file, downloadDirectory)
-                    .whenCompleteAsync(this::finishDownload, Platform::runLater);
-        } catch (RuntimeException error) {
-            finishDownload(null, error);
-        }
+        ApiResponses.request(() -> downloadApi.download(peer, file, downloadDirectory), this::finishDownload);
     }
 
     private void finishDownload(Path savedPath, Throwable error) {
@@ -139,10 +167,6 @@ public class DownloadsView {
         if (error == null) {
             statusLabel.setText("Файл сохранён: " + savedPath);
             return;
-        }
-
-        while (error instanceof CompletionException && error.getCause() != null) {
-            error = error.getCause();
         }
 
         String message = error.getMessage();
