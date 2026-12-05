@@ -391,7 +391,15 @@ public class P2PClientCore implements
 
     @Override
     public CompletionStage<ShareSnapshot> publish(PublishRequest request) {
-        throw new UnsupportedOperationException("ShareApi.publish ещё не реализован");
+        synchronized (lifecycleLock) {
+            if (lifecycleState != LifecycleState.RUNNING) {
+                return CompletableFuture.failedFuture(
+                    createInvalidStateException("Ядро не запущено")
+                );
+            }
+
+            return currentRun.sharing.publish(request);
+        }
     }
 
     @Override

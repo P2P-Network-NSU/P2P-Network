@@ -53,6 +53,7 @@ import ru.nsu.p2p.common.model.CatalogQuery;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerList;
+import ru.nsu.p2p.common.transfer.PublishRequest;
 import ru.nsu.p2p.common.transfer.ShareState;
 
 @Timeout(10)
@@ -448,5 +449,33 @@ class P2PClientCoreTest {
         assertEquals(ConnectionState.ONLINE, status.trackerConnectionState());
         assertFalse(status.peerServerRunning());
         assertEquals(error, status.lastError());
+    }
+
+    @Test
+    void publishSendsLocalFileManifestToTracker() throws IOException {
+        when(gateway.register(eq(settings.peerId()), eq(settings.advertisedPeerAddress())))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        String title = "Учебник по ОС";
+        String description = "Материалы курса";
+        when(gateway.publish(eq(settings.peerId()), any(FileManifest.class),
+            eq(title), eq(description)))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        core.start(settings).toCompletableFuture().join();
+        Path file = Files.writeString(settings.sharedDirectory().resolve("book.txt"), "chapter one");
+
+        var request = new PublishRequest(file, title, description);
+        var share = core.publish(request).toCompletableFuture().join();
+
+        var manifest = ArgumentCaptor.forClass(FileManifest.class);
+        verify(gateway).publish(eq(settings.peerId()), manifest.capture(),
+            eq(title), eq(description));
+
+        assertEquals("book.txt", manifest.getValue().originalName());
+        assertEquals(share.fileId(), manifest.getValue().fileId());
+        assertEquals(List.of(share), core.listShares().toCompletableFuture().join());
     }
 }

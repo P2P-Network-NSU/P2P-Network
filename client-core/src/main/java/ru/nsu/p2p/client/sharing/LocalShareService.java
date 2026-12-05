@@ -116,7 +116,9 @@ public final class LocalShareService implements ShareService{
 
     @Override
     public CompletionStage<ShareSnapshot> shareDownloaded(String transferId) {
-        return null;
+        return CompletableFuture.failedFuture(
+            new UnsupportedOperationException("shareDownloaded ещё не реализован")
+        );
     }
 
     @Override
