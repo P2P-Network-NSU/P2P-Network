@@ -1,6 +1,8 @@
 package ru.nsu.p2p.client.sharing;
 
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.UUID;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.manifest.ManifestBuilder;
@@ -10,6 +12,7 @@ final class LocalShareRegistrar {
 
     private final ManifestBuilder builder;
     private final ShareSessionCatalog catalog;
+    private final Map<Path, ShareSession> sessionsByPath;
 
     LocalShareRegistrar(ManifestBuilder builder, ShareSessionCatalog catalog) {
         if (builder == null || catalog == null) {
@@ -20,17 +23,22 @@ final class LocalShareRegistrar {
 
         this.builder = builder;
         this.catalog = catalog;
+        this.sessionsByPath = new HashMap<>();
     }
 
-    ShareSession register(Path sharedFile, String title, String description, String mediaType) {
-        FileManifest manifest = builder.build(sharedFile, mediaType);
+    ShareSession getOrRegister(Path sharedFile, String title, String description, String mediaType) {
+        Path path = sharedFile.toAbsolutePath().normalize();
+        ShareSession existing = sessionsByPath.get(path);
+        if (existing != null) {
+            return existing;
+        }
 
-        SharedFile file = new SharedFile(manifest, sharedFile, title, description);
-
+        FileManifest manifest = builder.build(path, mediaType);
+        SharedFile file = new SharedFile(manifest, path, title, description);
         ShareSession session = new ShareSession(UUID.randomUUID().toString(), file);
 
         catalog.register(session);
-
+        sessionsByPath.put(path, session);
         return session;
     }
 }

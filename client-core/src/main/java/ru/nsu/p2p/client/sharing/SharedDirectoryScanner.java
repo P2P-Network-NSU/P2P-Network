@@ -13,7 +13,6 @@ final class SharedDirectoryScanner {
 
     private final Path sharedDirectory;
     private final LocalShareRegistrar registrar;
-    private final Set<Path> registeredFiles;
 
     SharedDirectoryScanner(Path sharedDirectory, LocalShareRegistrar registrar) {
         if (sharedDirectory == null || registrar == null) {
@@ -29,7 +28,6 @@ final class SharedDirectoryScanner {
 
         this.registrar = registrar;
         this.sharedDirectory = sharedDirectory;
-        this.registeredFiles = new HashSet<>();
     }
 
     synchronized void refresh() throws IOException {
@@ -40,15 +38,12 @@ final class SharedDirectoryScanner {
     }
 
     private void registerIfNew(Path filePath) {
-        if (!registeredFiles.contains(filePath)) {
-            registrar.register(
-                filePath,
-                filePath.getFileName().toString(),
-                "",
-                "application/octet-stream"
-            );
-            registeredFiles.add(filePath);
-        }
+        registrar.getOrRegister(
+            filePath,
+            filePath.getFileName().toString(),
+            "",
+            "application/octet-stream"
+        );
     }
 
     private List<Path> listRegularFiles() throws IOException {

@@ -1,7 +1,5 @@
 package ru.nsu.p2p.client.sharing;
 
-import static java.util.concurrent.Executors.newSingleThreadExecutor;
-
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -17,9 +15,10 @@ import ru.nsu.p2p.client.file.manifest.ManifestBuilder;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
+import ru.nsu.p2p.common.transfer.PublishRequest;
 import ru.nsu.p2p.common.transfer.ShareSnapshot;
 
-public final class LocalShareService {
+public final class LocalShareService implements ShareService{
 
     private final ShareSessionCatalog catalog;
     private final SharedDirectoryScanner scanner;
@@ -53,22 +52,44 @@ public final class LocalShareService {
        return new LocalShareService(catalog, scanner, fileExecutor);
    }
 
+    @Override
+    public CompletionStage<ShareSnapshot> publish(PublishRequest request) {
+//        return CompletableFuture
+//            .supplyAsync(() -> prepareShare(request), fileExecutor)
+//            .thenCompose(session -> manifestPublisher.publish(
+//                session.getFile().manifest(),
+//                request.title(),
+//                request.description()
+//            ).thenApply(ignored -> session.snapshot()));
+        return null;
+    }
+
+    @Override
+    public CompletionStage<ShareSnapshot> shareDownloaded(String transferId) {
+        return null;
+    }
+
+    @Override
     public CompletionStage<ShareSnapshot> stopShare(String shareId) {
         return withShareSession(shareId, ShareSession::stop);
     }
 
+    @Override
     public CompletionStage<ShareSnapshot> resumeShare(String shareId) {
         return withShareSession(shareId, ShareSession::resume);
     }
 
+    @Override
     public CompletionStage<List<ShareSnapshot>> listShares() {
         return CompletableFuture.completedFuture(catalog.listShares());
     }
 
+    @Override
     public Set<String> getActiveFileIds() {
         return catalog.getActiveFileIds();
     }
 
+    @Override
     public CompletionStage<List<ShareSnapshot>> refreshShares() {
         return CompletableFuture.supplyAsync(() -> {
             try {

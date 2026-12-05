@@ -57,7 +57,7 @@ class LocalShareRegistrarTest {
         byte[] content = {'a'};
         Path path = Files.write(sharedDirectory.resolve("letter.txt"), content);
 
-        ShareSession session = registrar.register(path, "Буква", "Пример", "text/plain");
+        ShareSession session = registrar.getOrRegister(path, "Буква", "Пример", "text/plain");
 
         assertSame(session, catalog.findByShareId(session.getShareId()).orElseThrow());
         assertEquals(path, session.getFile().localPath());
@@ -76,7 +76,7 @@ class LocalShareRegistrarTest {
         Path missing = sharedDirectory.resolve("missing.txt");
 
         assertThrows(ClientOperationException.class,
-            () -> registrar.register(missing, "Буква", "Пример", "text/plain"));
+            () -> registrar.getOrRegister(missing, "Буква", "Пример", "text/plain"));
 
         assertTrue(catalog.getActiveFileIds().isEmpty());
     }
@@ -89,7 +89,7 @@ class LocalShareRegistrarTest {
         System.arraycopy(tail, 0, content, chunkSize, tail.length);
 
         Path path = Files.write(sharedDirectory.resolve("sample.bin"), content);
-        ShareSession session = registrar.register(
+        ShareSession session = registrar.getOrRegister(
             path, "Пример", "", "application/octet-stream"
         );
         String fileId = session.getFile().manifest().fileId();
@@ -142,32 +142,6 @@ class LocalShareRegistrarTest {
     }
 
     @Test
-    void refreshKeepsPreviouslyDiscoveredFilePaused() throws IOException {
-        Path path = Files.write(sharedDirectory.resolve("a.txt"), new byte[] {'a'});
-        LocalShareRegistrar observedRegistrar = spy(registrar);
-        SharedDirectoryScanner scanner =
-            new SharedDirectoryScanner(sharedDirectory, observedRegistrar);
-
-        // Сохраняем именно ту сессию, которую создаст первый refresh().
-        var registered = new java.util.concurrent.atomic.AtomicReference<ShareSession>();
-        org.mockito.Mockito.doAnswer(invocation -> {
-            ShareSession session = (ShareSession) invocation.callRealMethod();
-            registered.set(session);
-            return session;
-        }).when(observedRegistrar).register(
-            eq(path), eq("a.txt"), eq(""), eq("application/octet-stream")
-        );
-
-        scanner.refresh();
-        registered.get().stop();
-        scanner.refresh();
-
-        assertTrue(provider.getManifest(SHA256_OF_A).isEmpty());
-        verify(observedRegistrar, times(1))
-            .register(path, "a.txt", "", "application/octet-stream");
-    }
-
-    @Test
     void retriesFileAfterRegistrationFailure() throws IOException {
         Path path = Files.write(sharedDirectory.resolve("a.txt"), new byte[] {'a'});
         LocalShareRegistrar observedRegistrar = spy(registrar);
@@ -175,7 +149,7 @@ class LocalShareRegistrarTest {
         doThrow(new IllegalStateException("Сбой первой регистрации"))
             .doCallRealMethod()
             .when(observedRegistrar)
-            .register(path, "a.txt", "", "application/octet-stream");
+            .getOrRegister(path, "a.txt", "", "application/octet-stream");
 
         SharedDirectoryScanner scanner =
             new SharedDirectoryScanner(sharedDirectory, observedRegistrar);
@@ -187,7 +161,7 @@ class LocalShareRegistrarTest {
 
         assertArrayEquals(new byte[] {'a'}, provider.readChunk(SHA256_OF_A, 0));
         verify(observedRegistrar, times(2))
-            .register(path, "a.txt", "", "application/octet-stream");
+            .getOrRegister(path, "a.txt", "", "application/octet-stream");
     }
 
     @Test
@@ -251,5 +225,29 @@ class LocalShareRegistrarTest {
 
         service.resumeShare(share.shareId()).toCompletableFuture().join();
         assertArrayEquals(content, provider.readChunk(share.fileId(), 0));
+    }
+
+    @Test
+    void registeringSamePathAgainPreservesStoppedSession(@TempDir Path shared)
+        throws IOException {
+        var catalog = new ShareSessionCatalog();
+        var registrar = new LocalShareRegistrar(
+            new ManifestBuilder(new Sha256FileHashProvider()),
+            catalog
+        );
+        Path file = Files.writeString(shared.resolve("book.txt"), "chapter one");
+
+        var first = registrar.getOrRegister(
+            file, "book.txt", "", "application/octet-stream"
+        );
+        var stopped = first.stop();
+
+        var second = registrar.getOrRegister(
+            shared.resolve(".").resolve("book.txt"),
+            "Учебник", "Материалы курса", "application/octet-stream"
+        );
+
+        assertEquals(stopped, second.snapshot());
+        assertEquals(List.of(stopped), catalog.listShares());
     }
 }
