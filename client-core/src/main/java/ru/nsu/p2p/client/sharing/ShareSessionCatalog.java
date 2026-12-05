@@ -71,4 +71,8 @@ final class ShareSessionCatalog {
             .map(ShareSession::snapshot)
             .toList();
     }
+
+    List<ShareSession> listSessions() {
+        return List.copyOf(catalog.values());
+    }
 }

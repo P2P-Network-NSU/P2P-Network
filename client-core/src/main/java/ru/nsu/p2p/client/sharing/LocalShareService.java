@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.sharing;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -9,6 +10,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.hashes.Sha256FileHashProvider;
 import ru.nsu.p2p.client.file.manifest.ManifestBuilder;
@@ -17,6 +19,7 @@ import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.transfer.PublishRequest;
 import ru.nsu.p2p.common.transfer.ShareSnapshot;
+import ru.nsu.p2p.common.transfer.ShareState;
 
 public final class LocalShareService implements ShareService{
 
@@ -26,6 +29,9 @@ public final class LocalShareService implements ShareService{
     private final SharedFileProvider fileProvider;
     private final ManifestPublisher manifestPublisher;
     private final LocalShareRegistrar registrar;
+    private final Set<String> publishedShareIds = new HashSet<>();
+    private CompletionStage<Void> publicationTail =
+        CompletableFuture.completedFuture(null);
 
     LocalShareService(
         ShareSessionCatalog catalog,
@@ -107,10 +113,8 @@ public final class LocalShareService implements ShareService{
         ShareSession session,
         PublishRequest request
     ) {
-        return manifestPublisher.publish(
-            session.getFile().manifest(),
-            request.title(),
-            request.description()
+        return enqueuePublication(() ->
+            sendManifest(session, request.title(), request.description())
         ).thenApply(ignored -> session.snapshot());
     }
 
@@ -143,14 +147,28 @@ public final class LocalShareService implements ShareService{
 
     @Override
     public CompletionStage<List<ShareSnapshot>> refreshShares() {
-        return CompletableFuture.supplyAsync(() -> {
-            try {
-                scanner.refresh();
-                return catalog.listShares();
-            } catch (IOException e) {
-                throw new CompletionException(e);
-            }
-        }, fileExecutor);
+        return CompletableFuture
+            .supplyAsync(this::scanSessions, fileExecutor)
+            .thenCompose(this::publishDiscoveredShares)
+            .thenApply(ignored -> catalog.listShares());
+    }
+
+    private List<ShareSession> scanSessions() {
+        try {
+            scanner.refresh();
+            return catalog.listSessions();
+        } catch (IOException e) {
+            throw new CompletionException(e);
+        }
+    }
+
+    private CompletionStage<Void> publishDiscoveredShares(List<ShareSession> sessions) {
+        var publications = sessions.stream()
+            .map(this::publishIfNeeded)
+            .map(CompletionStage::toCompletableFuture)
+            .toArray(CompletableFuture<?>[]::new);
+
+        return CompletableFuture.allOf(publications);
     }
 
     public SharedFileProvider fileProvider() {
@@ -177,5 +195,37 @@ public final class LocalShareService implements ShareService{
         } catch (ClientOperationException e) {
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    private synchronized CompletionStage<Void> enqueuePublication(
+        Supplier<CompletionStage<Void>> publication
+    ) {
+        CompletionStage<Void> next = publicationTail
+            .thenComposeAsync(ignored -> publication.get(), fileExecutor);
+
+        // Ошибку получает вызывающий код. Следующая операция сможет начаться.
+        publicationTail = next.handle((ignored, failure) -> null);
+        return next;
+    }
+
+    private CompletionStage<Void> sendManifest(
+        ShareSession session,
+        String title,
+        String description
+    ) {
+        return manifestPublisher.publish(session.getFile().manifest(), title, description)
+            .thenRun(() -> publishedShareIds.add(session.getShareId()));
+    }
+
+    private CompletionStage<Void> publishIfNeeded(ShareSession session) {
+        return enqueuePublication(() -> {
+            if (publishedShareIds.contains(session.getShareId())
+                || session.getState() != ShareState.SHARING) {
+                return CompletableFuture.completedFuture(null);
+            }
+
+            SharedFile file = session.getFile();
+            return sendManifest(session, file.title(), file.description());
+        });
     }
 }

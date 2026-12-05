@@ -38,6 +38,8 @@ class LocalShareServiceTest {
         String description = "Материалы курса";
         when(publisher.publish(any(FileManifest.class), eq(title), eq(description)))
             .thenReturn(acknowledgement);
+        when(publisher.publish(any(FileManifest.class), eq("book.txt"), eq("")))
+            .thenReturn(CompletableFuture.completedFuture(null));
 
         var service = LocalShareService.create(shared, Runnable::run, publisher);
         Path book = Files.writeString(shared.resolve("book.txt"), "chapter one");
@@ -90,5 +92,25 @@ class LocalShareServiceTest {
         verify(publisher, times(2)).publish(
             any(FileManifest.class), eq(request.title()), eq(request.description())
         );
+    }
+
+    @Test
+    void refreshPublishesDiscoveredFileOnlyOnce(@TempDir Path shared) throws IOException {
+        var publisher = mock(ManifestPublisher.class);
+        var service = LocalShareService.create(shared, Runnable::run, publisher);
+
+        Files.writeString(shared.resolve("book.txt"), "chapter one");
+        when(publisher.publish(any(FileManifest.class), eq("book.txt"), eq("")))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        var first = service.refreshShares().toCompletableFuture().join();
+        var second = service.refreshShares().toCompletableFuture().join();
+
+        assertEquals(1, first.size());
+        assertEquals(first, second);
+
+        var manifest = ArgumentCaptor.forClass(FileManifest.class);
+        verify(publisher, times(1)).publish(manifest.capture(), eq("book.txt"), eq(""));
+        assertEquals(first.getFirst().fileId(), manifest.getValue().fileId());
     }
 }

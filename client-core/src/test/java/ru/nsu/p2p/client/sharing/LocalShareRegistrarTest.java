@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -23,6 +25,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -96,9 +99,6 @@ class LocalShareRegistrarTest {
         String fileId = session.getFile().manifest().fileId();
 
         PeerAddress address = new PeerAddress("127.0.0.1", 45511);
-        // хз зачем этот тут, вроде и без моков работает
-        // PeerInfo peer = mock(PeerInfo.class);
-        // when(peer.address()).thenReturn(address);
         PeerInfo peer = new PeerInfo("1", address, Instant.now());
 
         Http3PeerServer server = new Http3PeerServer(address, provider);
@@ -169,7 +169,12 @@ class LocalShareRegistrarTest {
     void refreshScansOnExecutorAndPreservesPausedShare() throws IOException {
         Queue<Runnable> tasks = new ArrayDeque<>();
         SharedDirectoryScanner scanner = new SharedDirectoryScanner(sharedDirectory, registrar);
-        LocalShareService service = new LocalShareService(catalog, scanner, tasks::add, mock(ManifestPublisher.class), registrar);
+        ManifestPublisher publisher = mock(ManifestPublisher.class);
+        when(publisher.publish(any(), anyString(), anyString()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        LocalShareService service =
+            new LocalShareService(catalog, scanner, tasks::add, publisher, registrar);
 
         Files.write(sharedDirectory.resolve("a.txt"), new byte[] {'a'});
 
@@ -178,8 +183,11 @@ class LocalShareRegistrarTest {
         assertFalse(firstRefresh.isDone());
         assertTrue(catalog.listShares().isEmpty());
 
-        tasks.remove().run();
+        while (!tasks.isEmpty()) {
+            tasks.remove().run();
+        }
 
+        assertTrue(firstRefresh.isDone(), "Обновление не завершилось после выполнения всех задач");
         var shares = firstRefresh.join();
         assertEquals(1, shares.size());
         ShareSnapshot active = shares.get(0);
@@ -189,8 +197,11 @@ class LocalShareRegistrarTest {
         ShareSnapshot stopped = service.stopShare(active.shareId()).toCompletableFuture().join();
 
         var secondRefresh = service.refreshShares().toCompletableFuture();
-        tasks.remove().run();
+        while (!tasks.isEmpty()) {
+            tasks.remove().run();
+        }
 
+        assertTrue(secondRefresh.isDone());
         assertEquals(List.of(stopped), secondRefresh.join());
     }
 
