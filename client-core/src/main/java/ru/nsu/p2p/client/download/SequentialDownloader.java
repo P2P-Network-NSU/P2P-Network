@@ -29,6 +29,7 @@ final class SequentialDownloader {
 
         while (!session.isComplete() && sources.hasNext()) {
             PeerInfo peer = sources.next();
+            session.downloadingFrom(peer);
 
             while (!session.isComplete()) {
                 int index = session.nextChunkIndex();

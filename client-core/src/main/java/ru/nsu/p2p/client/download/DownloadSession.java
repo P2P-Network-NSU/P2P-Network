@@ -3,21 +3,33 @@ package ru.nsu.p2p.client.download;
 import java.nio.file.Path;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.ChunkAssembler;
+import ru.nsu.p2p.common.model.FileManifest;
+import ru.nsu.p2p.common.model.PeerInfo;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.common.transfer.TransferState;
 
 final class DownloadSession {
 
     private final ChunkAssembler assembler;
-    private int nextChunkIndex = 0;
-    private long verifiedBytes = 0L;
+    private final String transferId;
+    private final FileManifest manifest;
+    private int nextChunkIndex;
+    private long verifiedBytes;
+    private TransferState state = TransferState.QUEUED;
+    private int revision;
+    private PeerInfo activePeer;
+    private Path localPath;
 
-    DownloadSession(ChunkAssembler assembler) {
-        if (assembler == null) {
+    DownloadSession(String transferId, FileManifest manifest, ChunkAssembler assembler) {
+        if (assembler == null || transferId == null || transferId.isBlank() || manifest == null) {
             throw ClientOperationExceptions.createInvalidArgumentException(
                 "Невалидные параметры в конструкторе сессии загрузки"
             );
         }
 
         this.assembler = assembler;
+        this.transferId = transferId;
+        this.manifest = manifest;
     }
 
     synchronized int nextChunkIndex() {
@@ -39,6 +51,7 @@ final class DownloadSession {
 
         nextChunkIndex++;
         verifiedBytes += data.length;
+        revision++;
     }
 
     synchronized boolean isComplete() {
@@ -46,10 +59,52 @@ final class DownloadSession {
     }
 
     synchronized Path finish() {
-        return assembler.finish();
+        if (state == TransferState.COMPLETED) {
+            return localPath;
+        }
+
+        localPath = assembler.finish();
+        activePeer = null;
+        state = TransferState.COMPLETED;
+        revision++;
+        return localPath;
     }
 
     synchronized long verifiedBytes() {
         return verifiedBytes;
+    }
+
+    synchronized TransferSnapshot snapshot() {
+        return new TransferSnapshot(
+            transferId,
+            revision,
+            manifest.fileId(),
+            manifest.originalName(),
+            state,
+            manifest.sizeBytes(),
+            verifiedBytes,
+            0,
+            activePeer,
+            localPath,
+            null
+        );
+    }
+
+    synchronized void downloadingFrom(PeerInfo peer) {
+        if (peer == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException("Не указан пир");
+        }
+        if (state == TransferState.COMPLETED) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Загрузка уже завершена"
+            );
+        }
+        if (state == TransferState.DOWNLOADING && peer.equals(activePeer)) {
+            return;
+        }
+
+        activePeer = peer;
+        state = TransferState.DOWNLOADING;
+        revision++;
     }
 }

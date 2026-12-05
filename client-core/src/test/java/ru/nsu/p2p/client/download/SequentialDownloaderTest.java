@@ -18,6 +18,7 @@ import ru.nsu.p2p.client.peer.PeerTransfer;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
+import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
 
@@ -27,7 +28,7 @@ class SequentialDownloaderTest {
     void downloadsChunksInOrderAndReturnsFinishedFile() {
         var peerTransfer = mock(PeerTransfer.class);
         var assembler = mock(ChunkAssembler.class);
-        var session = new DownloadSession(assembler);
+        var session = new DownloadSession("asdas", mock(FileManifest.class), assembler);
         var downloader = new SequentialDownloader(peerTransfer);
 
         var peer = new PeerInfo(
@@ -66,7 +67,7 @@ class SequentialDownloaderTest {
         var transfer = mock(PeerTransfer.class);
         var assembler = mock(ChunkAssembler.class);
         var downloader = new SequentialDownloader(transfer);
-        var session = new DownloadSession(assembler);
+        var session = new DownloadSession("asdas", mock(FileManifest.class), assembler);
 
         var a = new PeerInfo("a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH);
         var b = new PeerInfo("b", new PeerAddress("127.0.0.1", 6882), Instant.EPOCH);

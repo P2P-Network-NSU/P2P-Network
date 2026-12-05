@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,19 +12,25 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
+import ru.nsu.p2p.common.model.FileManifest;
+import ru.nsu.p2p.common.model.PeerAddress;
+import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
+import ru.nsu.p2p.common.transfer.TransferState;
 
 class DownloadSessionTest {
 
     @Test
     void advancesOnlyAfterExpectedChunkIsStored() {
         var assembler = mock(ChunkAssembler.class);
-        var session = new DownloadSession(assembler);
+        var session = new DownloadSession("asdas", mock(FileManifest.class), assembler);
         byte[] chunk = {10, 20, 30};
 
         var writeFailure = new ClientOperationException(
@@ -49,7 +56,7 @@ class DownloadSessionTest {
     @Test
     void reportsCompletionAfterLastChunkIsStored() {
         var assembler = mock(ChunkAssembler.class);
-        var session = new DownloadSession(assembler);
+        var session = new DownloadSession("asdas", mock(FileManifest.class), assembler);
         byte[] chunk = {10, 20, 30};
 
         when(assembler.acceptChunk(0, chunk)).thenReturn(true);
@@ -66,7 +73,7 @@ class DownloadSessionTest {
     @Test
     void finishReturnsPathChosenByAssembler() {
         var assembler = mock(ChunkAssembler.class);
-        var session = new DownloadSession(assembler);
+        var session = new DownloadSession("asdas", mock(FileManifest.class), assembler);
         Path savedFile = Path.of("downloads", "book (1).pdf");
 
         when(assembler.finish()).thenReturn(savedFile);
@@ -78,7 +85,7 @@ class DownloadSessionTest {
     @Test
     void countsOnlyBytesAcceptedByAssembler() {
         var assembler = mock(ChunkAssembler.class);
-        var session = new DownloadSession(assembler);
+        var session = new DownloadSession("asdas", mock(FileManifest.class), assembler);
 
         byte[] first = new byte[Math.toIntExact(ProtocolRules.CHUNK_SIZE_BYTES)];
         byte[] tail = {10, 20, 30};
@@ -101,5 +108,42 @@ class DownloadSessionTest {
 
         session.acceptChunk(1, tail);
         assertEquals((long) first.length + 3, session.verifiedBytes());
+    }
+
+    @Test
+    void snapshotShowsActivePeerAndVerifiedProgress() {
+        var assembler = mock(ChunkAssembler.class);
+        var manifest = new FileManifest(
+            "file-1", "book.txt", 3, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("chunk-hash"), "text/plain"
+        );
+        var session = new DownloadSession("transfer-1", manifest, assembler);
+        var peer = new PeerInfo(
+            "peer-a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH
+        );
+        byte[] chunk = {10, 20, 30};
+        when(assembler.acceptChunk(0, chunk)).thenReturn(true);
+
+        var queued = session.snapshot();
+        assertEquals("transfer-1", queued.transferId());
+        assertEquals("file-1", queued.fileId());
+        assertEquals("book.txt", queued.fileName());
+        assertEquals(3L, queued.totalBytes());
+        assertEquals(0L, queued.verifiedBytes());
+        assertEquals(TransferState.QUEUED, queued.state());
+        assertNull(queued.activePeer());
+        assertEquals(queued, session.snapshot());
+
+        session.downloadingFrom(peer);
+        var downloading = session.snapshot();
+        assertEquals(TransferState.DOWNLOADING, downloading.state());
+        assertEquals(peer, downloading.activePeer());
+        assertEquals(queued.revision() + 1, downloading.revision());
+
+        session.acceptChunk(0, chunk);
+        var received = session.snapshot();
+        assertEquals(3L, received.verifiedBytes());
+        assertEquals(downloading.revision() + 1, received.revision());
+        assertEquals(TransferState.DOWNLOADING, received.state());
     }
 }
