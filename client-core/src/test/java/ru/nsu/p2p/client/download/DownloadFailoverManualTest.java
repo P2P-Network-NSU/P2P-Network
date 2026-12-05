@@ -46,20 +46,25 @@ class DownloadFailoverManualTest {
     private static final PeerAddress TRACKER = new PeerAddress("localhost", 45500);
     private static final int TIMEOUT_MS = 5_000;
 
-    private static void trace(long testStart, String format, Object... args) {
-        double elapsedMs = (System.nanoTime() - testStart) / 1_000_000.0;
-        System.out.printf("[%9.1f ms] [%s] %s%n",
-            elapsedMs, Thread.currentThread().getName(), format.formatted(args));
+    private static final class TestTrace {
+        private final long startedAt = System.nanoTime();
+
+        void log(String format, Object... args) {
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(
+                System.nanoTime() - startedAt
+            );
+            System.out.printf("[%6d ms] %s%n", elapsedMs, format.formatted(args));
+        }
     }
 
     @TempDir
     Path root;
 
     @Test
-    @Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
+    //@Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
     @Timeout(150)
     void continuesFromSecondChunkWhenFirstSourceDisconnects() throws Exception {
-        long testStart = System.nanoTime();
+        var trace = new TestTrace();
 
         var settingsA = sourceSettings(root.resolve("source-a"), 46883);
         var settingsC = sourceSettings(root.resolve("source-c"), 46884);
@@ -73,18 +78,24 @@ class DownloadFailoverManualTest {
         try (var tracker = new Http3TrackerGateway(TRACKER, TIMEOUT_MS);
             var transport = new Http3PeerTransfer(TIMEOUT_MS)) {
 
+            trace.log("Запускаем источник А");
             startSharing(sourceA, settingsA, original, fileId);
+            trace.log("А опубликовал файл");
+
+            trace.log("Запускаем источник С");
             startSharing(sourceC, settingsC, original, fileId);
+            trace.log("С опубликовал файл. Ждём оба источника на трекере");
 
             var sources = Map.of(
                 settingsA.peerId(), sourceA,
                 settingsC.peerId(), sourceC
             );
             awaitBothSources(tracker, fileId, sources.keySet());
+            trace.log("Трекер вернул оба источника");
 
             var requests = new ArrayList<ChunkRequest>();
             var transfer = disconnectBeforeSecondChunk(
-                transport, fileId, sources, requests
+                transport, fileId, sources, requests, trace
             );
 
             Path temp = Files.createDirectory(root.resolve("temp-b"));
@@ -108,6 +119,7 @@ class DownloadFailoverManualTest {
             Runnable download = tasks.poll(5, TimeUnit.SECONDS);
             assertNotNull(download, "Менеджер не поставил скачивание в очередь");
             download.run();
+            trace.log("Скачивание завершилось");
 
             var result = manager.get(queued.transferId()).toCompletableFuture().join();
             assertEquals(TransferState.COMPLETED, result.state(),
@@ -131,8 +143,10 @@ class DownloadFailoverManualTest {
             // Один источник уже остановлен тестом. Повторный shutdown допустим.
             try {
                 sourceA.shutdown().toCompletableFuture().join();
+                trace.log("Закрытие источника А");
             } finally {
                 sourceC.shutdown().toCompletableFuture().join();
+                trace.log("Закрытие источника С");
             }
         }
     }
@@ -159,7 +173,6 @@ class DownloadFailoverManualTest {
         String expectedFileId
     ) throws Exception {
         source.start(settings).toCompletableFuture().get(10, TimeUnit.SECONDS);
-        System.out.println(settings.peerId());
 
         var status = source.getStatus().toCompletableFuture().join();
         assertTrue(status.peerServerRunning(),
@@ -203,7 +216,8 @@ class DownloadFailoverManualTest {
         Http3PeerTransfer transport,
         String fileId,
         Map<String, P2PClientCore> sources,
-        List<ChunkRequest> requests
+        List<ChunkRequest> requests,
+        TestTrace trace
     ) {
         var transfer = mock(PeerTransfer.class);
 
@@ -220,12 +234,23 @@ class DownloadFailoverManualTest {
                 requests.add(new ChunkRequest(peer.peerId(), index));
 
                 if (shouldDisconnect) {
+                    trace.log("Останавливаем пир %s", peer.peerId());
                     sources.get(peer.peerId()).shutdown().toCompletableFuture().join();
+                    trace.log("Пир %s остановлен", peer.peerId());
                 }
 
-                // Даже после отключения делаем сетевой запрос.
-                // Ошибку соединения получаем от настоящего транспорта.
-                return transport.requestChunk(peer, fileId, index);
+                trace.log("Запрос чанка %d у %s", index, peer.peerId());
+
+                return transport.requestChunk(peer, fileId, index)
+                    .whenComplete((bytes, error) -> {
+                        if (error == null) {
+                            trace.log("Получен чанк %d от %s: %d байт",
+                                index, peer.peerId(), bytes.length);
+                        } else {
+                            trace.log("Ошибка запроса чанка %d у %s: %s",
+                                index, peer.peerId(), error);
+                        }
+                    });
             });
 
         return transfer;
