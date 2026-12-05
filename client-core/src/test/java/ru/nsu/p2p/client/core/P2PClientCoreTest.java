@@ -11,10 +11,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -30,6 +33,7 @@ import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -51,20 +55,17 @@ import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerList;
 import ru.nsu.p2p.common.transfer.ShareState;
 
+@Timeout(10)
 @ExtendWith(MockitoExtension.class)
 class P2PClientCoreTest {
 
-    private static final ClientSettings VALID_SETTINGS = new ClientSettings(
-        new PeerAddress("localhost", 45500),
-        new PeerAddress("127.0.0.1", 6881),
-        "peer-1",
-        Path.of("/tmp"),
-        Path.of("/tmp"),
-        5_000,
-        5_000,
-        5_000,
-        10
-    );
+    @TempDir
+    Path directories;
+
+    private ClientSettings settings;
+
+    @Mock
+    private PeerServerControl peerServer;
 
     @Mock
     private TrackerGateway gateway;
@@ -75,8 +76,15 @@ class P2PClientCoreTest {
     private P2PClientCore core;
 
     @BeforeEach
-    void setUp() {
-        core = new P2PClientCore(eventDispatcher, settings -> gateway);
+    void setUp() throws IOException {
+        settings = new ClientSettings(
+            new PeerAddress("localhost", 45500), new PeerAddress("127.0.0.1", 6881), "peer-1",
+            Files.createDirectory(directories.resolve("cache")),
+            Files.createDirectory(directories.resolve("shared")), 5_000, 5_000, 5_000, 10
+        );
+        lenient().when(peerServer.start()).thenReturn(CompletableFuture.completedFuture(null));
+        lenient().when(peerServer.stop()).thenReturn(CompletableFuture.completedFuture(null));
+        core = new P2PClientCore(eventDispatcher, ignored -> gateway, (address, provider) -> peerServer);
     }
 
     @AfterEach
@@ -87,7 +95,7 @@ class P2PClientCoreTest {
 
     @Test
     void startShouldRegisterPublishStatusesAndAllowCatalogCalls() {
-        when(gateway.register("peer-1", VALID_SETTINGS.advertisedPeerAddress()))
+        when(gateway.register("peer-1", settings.advertisedPeerAddress()))
             .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
         lenient().when(gateway.heartbeat(eq("peer-1"), any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
@@ -106,7 +114,7 @@ class P2PClientCoreTest {
         when(gateway.getPeers("file-1"))
             .thenReturn(CompletableFuture.completedFuture(expectedPeers));
 
-        core.start(VALID_SETTINGS).toCompletableFuture().join();
+        core.start(settings).toCompletableFuture().join();
 
         ClientStatusSnapshot status = core.getStatus().toCompletableFuture().join();
         assertEquals(ConnectionState.ONLINE, status.trackerConnectionState());
@@ -140,7 +148,7 @@ class P2PClientCoreTest {
 
         CompletionException wrapper = assertThrows(
             CompletionException.class,
-            () -> core.start(VALID_SETTINGS).toCompletableFuture().join()
+            () -> core.start(settings).toCompletableFuture().join()
         );
         ClientOperationException cause = assertInstanceOf(
             ClientOperationException.class,
@@ -159,7 +167,7 @@ class P2PClientCoreTest {
         CompletableFuture<Duration> pendingRegister = new CompletableFuture<>();
         when(gateway.register(any(), any())).thenReturn(pendingRegister);
 
-        var startFuture = core.start(VALID_SETTINGS).toCompletableFuture();
+        var startFuture = core.start(settings).toCompletableFuture();
         core.shutdown().toCompletableFuture().join();
 
         // Ответ от трекера пришёл уже после вызова shutdown()
@@ -190,7 +198,7 @@ class P2PClientCoreTest {
         lenient().when(gateway.heartbeat(any(), any()))
                 .thenReturn(CompletableFuture.completedFuture(null));
 
-        core.start(VALID_SETTINGS).toCompletableFuture().join();
+        core.start(settings).toCompletableFuture().join();
         core.shutdown().toCompletableFuture().join();
 
         ClientOperationException afterShutdown = assertThrows(
@@ -211,11 +219,11 @@ class P2PClientCoreTest {
         verifyNoInteractions(gateway);
 
         when(gateway.register(any(), any())).thenReturn(new CompletableFuture<>());
-        core.start(VALID_SETTINGS);
+        core.start(settings);
 
         ClientOperationException secondStart = assertThrows(
             ClientOperationException.class,
-            () -> core.start(VALID_SETTINGS)
+            () -> core.start(settings)
         );
         assertEquals(ErrorCode.INVALID_STATE, secondStart.getError().code());
     }
@@ -263,6 +271,21 @@ class P2PClientCoreTest {
     }
 
     @Test
+    void heartbeatAdvertisesFileDiscoveredAfterStartup() throws IOException {
+        when(gateway.register(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofMillis(25)));
+        when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        core.start(settings).toCompletableFuture().join();
+        Files.writeString(settings.sharedDirectory().resolve("book.txt"), "shared");
+        var share = core.refreshShares().toCompletableFuture().join().getFirst();
+
+        verify(gateway, timeout(3000).atLeastOnce()).heartbeat(eq("peer-1"),
+            argThat(ids -> ids.size() == 1 && ids.contains(share.fileId())));
+    }
+
+    @Test
     void failedCleanupPreservesStartErrorAndAllowsRetry(@TempDir Path root)
             throws IOException {
         Path cache = Files.createDirectory(root.resolve("cache"));
@@ -276,10 +299,8 @@ class P2PClientCoreTest {
 
         TrackerGateway retryGateway = mock(TrackerGateway.class);
         var gateways = new ArrayDeque<>(List.of(gateway, retryGateway));
-        core = new P2PClientCore(eventDispatcher, ignored -> gateways.removeFirst());
-
-        when(gateway.register(any(), any()))
-                .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        core = new P2PClientCore(eventDispatcher, ignored -> gateways.removeFirst(),
+            (address, provider) -> peerServer);
 
         var closeFailure = new IllegalStateException("Ошибка закрытия шлюза");
         doThrow(closeFailure).when(gateway).close();
@@ -326,7 +347,7 @@ class P2PClientCoreTest {
             (address, provider) -> server
         );
 
-        var started = core.start(VALID_SETTINGS).toCompletableFuture();
+        var started = core.start(settings).toCompletableFuture();
 
         assertFalse(started.isDone());
         assertFalse(core.getStatus().toCompletableFuture().join().peerServerRunning());
@@ -340,5 +361,92 @@ class P2PClientCoreTest {
 
         verify(server).stop();
         assertFalse(core.getStatus().toCompletableFuture().join().peerServerRunning());
+    }
+
+    @Test
+    void shutdownStillWaitsForPeerServerWhenGatewayCloseFails() {
+        PeerServerControl server = mock(PeerServerControl.class);
+        CompletableFuture<Void> serverStopped = new CompletableFuture<>();
+
+        when(server.start()).thenReturn(CompletableFuture.completedFuture(null));
+        when(server.stop()).thenReturn(serverStopped);
+        when(gateway.register(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        core = new P2PClientCore(eventDispatcher, settings -> gateway,
+            (address, provider) -> server);
+        core.start(settings).toCompletableFuture().join();
+
+        var gatewayFailure = new IllegalStateException("Ошибка закрытия шлюза");
+        doThrow(gatewayFailure).when(gateway).close();
+
+        var shutdown = core.shutdown().toCompletableFuture();
+
+        verify(server).stop();
+        assertFalse(shutdown.isDone());
+
+        var serverFailure = new IllegalStateException("Ошибка остановки сервера");
+        serverStopped.completeExceptionally(serverFailure);
+
+        var thrown = assertThrows(CompletionException.class, shutdown::join);
+        assertSame(gatewayFailure, thrown.getCause());
+        assertTrue(Arrays.asList(gatewayFailure.getSuppressed()).contains(serverFailure));
+    }
+
+    @Test
+    void shutdownDuringPeerStartWaitsAndClosesTheLateServerOnce() {
+        var peerReady = new CompletableFuture<Void>();
+        when(peerServer.start()).thenReturn(peerReady);
+        var start = core.start(settings).toCompletableFuture();
+        var firstStop = core.shutdown().toCompletableFuture();
+        var secondStop = core.shutdown().toCompletableFuture();
+
+        assertFalse(firstStop.isDone());
+        assertFalse(secondStop.isDone());
+        assertThrows(ClientOperationException.class, () -> core.start(settings));
+
+        peerReady.complete(null);
+        firstStop.join();
+        secondStop.join();
+
+        var failure = assertThrows(CompletionException.class, start::join);
+        var canceled = assertInstanceOf(ClientOperationException.class, failure.getCause());
+        assertEquals(ErrorCode.CANCELED, canceled.getError().code());
+        verify(peerServer).stop();
+        verify(gateway, never()).register(any(), any());
+    }
+
+    @Test
+    void synchronousRegistrationFailureWaitsForPeerCleanup() {
+        var peerStopped = new CompletableFuture<Void>();
+        when(peerServer.stop()).thenReturn(peerStopped);
+        var error = new IllegalStateException("Ошибка отправки запроса");
+        when(gateway.register(any(), any())).thenThrow(error);
+
+        var start = core.start(settings).toCompletableFuture();
+        verify(peerServer).stop();
+        assertFalse(start.isDone());
+        peerStopped.complete(null);
+
+        var failure = assertThrows(CompletionException.class, start::join);
+        assertSame(error, failure.getCause().getCause());
+        assertEquals(ConnectionState.OFFLINE, core.getStatus().toCompletableFuture().join().trackerConnectionState());
+    }
+
+    @Test
+    void unavailablePeerPortStillAllowsTrackerConnection() {
+        var error = new OperationError(ErrorCode.IO_ERROR, "Порт занят", false);
+        when(peerServer.start()).thenThrow(new ClientOperationException(error));
+        when(gateway.register(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any())).thenReturn(CompletableFuture.completedFuture(null));
+
+        core.start(settings).toCompletableFuture().join();
+        var status = core.getStatus().toCompletableFuture().join();
+        assertEquals(ConnectionState.ONLINE, status.trackerConnectionState());
+        assertFalse(status.peerServerRunning());
+        assertEquals(error, status.lastError());
     }
 }

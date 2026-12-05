@@ -70,11 +70,20 @@ public class P2PClientCore implements
     );
 
     private LifecycleState lifecycleState = LifecycleState.NEW;
-    private volatile TrackerGateway trackerGateway;
-    private volatile HeartbeatManager heartbeatManager;
-    private LocalShareService shareService;
-    private ExecutorService fileExecutor;
-    private PeerServerControl peerServer;
+    // Поля попытки запуска заполняются под lifecycleLock. При STOPPING ими владеет cleanup.
+    private ClientRun currentRun;
+
+    private static final class ClientRun {
+        final CompletableFuture<Void> started = new CompletableFuture<>();
+        final CompletableFuture<Void> stopped = new CompletableFuture<>();
+        boolean registered;
+        TrackerGateway gateway;
+        HeartbeatManager heartbeat;
+        LocalShareService sharing;
+        ExecutorService files;
+        PeerServerControl server;
+        CompletionStage<OperationError> peerReady = CompletableFuture.completedFuture(null);
+    }
 
     public P2PClientCore() {
         this(
@@ -170,94 +179,93 @@ public class P2PClientCore implements
         );
     }
 
-    private static CompletionStage<Void> stopAfterCanceledStart(PeerServerControl server) {
-        var canceled = new ClientOperationException(new OperationError(
-            ErrorCode.CANCELED,
-            "Запуск клиента был прерван",
-            false
-        ));
-
-        return server.stop().<Void>handle((ignored, stopFailure) -> {
-            if (stopFailure != null) {
-                canceled.addSuppressed(stopFailure);
-            }
-            throw canceled;
-        });
-    }
-
     @Override
     public CompletionStage<Void> start(ClientSettings settings) {
         validateSettings(settings);
-
-        final TrackerGateway gateway;
-        final PeerServerControl server;
+        ClientRun run = new ClientRun();
+        CompletionStage<OperationError> ready;
 
         synchronized (lifecycleLock) {
-            if (lifecycleState == LifecycleState.STARTING
-                || lifecycleState == LifecycleState.RUNNING) {
-                throw createInvalidStateException("Клиент уже запущен или подключается к трекеру");
+            if (currentRun != null) {
+                throw createInvalidStateException("Клиент запускается, работает или останавливается");
             }
-
-            prepareLocalServices(settings);
-            server = this.peerServer;
-            gateway = gatewayFactory.apply(settings);
-            this.trackerGateway = gateway;
-            this.lifecycleState = LifecycleState.STARTING;
+            currentRun = run;
+            lifecycleState = LifecycleState.STARTING;
+            try {
+                run.gateway = gatewayFactory.apply(settings);
+                run.files = Executors.newSingleThreadExecutor();
+                run.sharing = LocalShareService.create(settings.sharedDirectory(), run.files);
+                run.server = peerServerFactory.apply(settings.advertisedPeerAddress(), run.sharing.fileProvider());
+                run.peerReady = startPeer(run.server);
+                ready = run.peerReady;
+            } catch (RuntimeException failure) {
+                ready = CompletableFuture.failedFuture(failure);
+            }
             updateStatus(ConnectionState.CONNECTING, false, null);
         }
 
-        return server.start()
-            .handle((ignored, failure) -> peerStartError(failure))
-            .thenCompose(peerError -> {
-                    CompletionStage<Duration> registration;
-
-                    synchronized (lifecycleLock) {
-                        if (lifecycleState != LifecycleState.STARTING
-                            || this.peerServer != server
-                            || this.trackerGateway != gateway) {
-                            return stopAfterCanceledStart(server);
-                        }
-
-                        registration = gateway.register(
-                            settings.peerId(),
-                            settings.advertisedPeerAddress()
-                        );
-                    }
-
-                    return registration.<Void>handle((heartbeatInterval, failure) -> {
-                        if (failure != null) {
-                            handleStartFailure(gateway, failure);
-                        }
-
-                        completeRegistration(gateway, settings, heartbeatInterval, peerError);
-                        return null;
-                    });
-                });
+        ready.thenCompose(peerError -> register(run, settings, peerError))
+            .whenComplete((ignored, failure) -> {
+                if (failure != null) {
+                    rollback(run, failure);
+                }
+            });
+        return run.started.minimalCompletionStage();
     }
 
-    private void prepareLocalServices(ClientSettings settings) {
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-
+    private static CompletionStage<OperationError> startPeer(PeerServerControl server) {
         try {
-            LocalShareService sharing =
-                LocalShareService.create(settings.sharedDirectory(), executor);
-
-            PeerServerControl server = peerServerFactory.apply(
-                settings.advertisedPeerAddress(),
-                sharing.fileProvider()
-            );
-
-            this.fileExecutor = executor;
-            this.shareService = sharing;
-            this.peerServer = server;
+            return server.start().handle((ignored, failure) -> peerStartError(failure));
         } catch (RuntimeException failure) {
-            attemptCleanup(failure, executor::shutdown);
-            throw failure;
+            return CompletableFuture.completedFuture(peerStartError(failure));
         }
     }
 
+    private CompletionStage<Void> register(ClientRun run, ClientSettings settings, OperationError peerError) {
+        CompletionStage<Duration> registration;
+        synchronized (lifecycleLock) {
+            requireStarting(run);
+            registration = run.gateway.register(settings.peerId(), settings.advertisedPeerAddress());
+        }
+        return registration.thenAccept(interval -> {
+            synchronized (lifecycleLock) {
+                requireStarting(run);
+                run.heartbeat = new HeartbeatManager(settings.peerId(), run.gateway,
+                    peerError == null ? run.sharing::getActiveFileIds : Collections::emptyList);
+                run.heartbeat.start(interval);
+                run.registered = true;
+                lifecycleState = LifecycleState.RUNNING;
+                updateStatus(ConnectionState.ONLINE, peerError == null, peerError);
+            }
+            run.started.complete(null);
+        });
+    }
 
-    // --- CatalogApi ---
+    private void requireStarting(ClientRun run) {
+        if (currentRun != run || lifecycleState != LifecycleState.STARTING) {
+            throw canceledStart();
+        }
+    }
+
+    private static ClientOperationException canceledStart() {
+        return new ClientOperationException(new OperationError(ErrorCode.CANCELED,
+            "Запуск клиента был прерван вызовом shutdown()", false));
+    }
+
+    private void rollback(ClientRun run, Throwable failure) {
+        Throwable cause = unwrap(failure);
+        OperationError error = extractOperationError(cause);
+        RuntimeException startFailure = cause instanceof ClientOperationException clientFailure
+            ? clientFailure : new ClientOperationException(error, cause);
+        synchronized (lifecycleLock) {
+            if (currentRun != run || lifecycleState != LifecycleState.STARTING) {
+                return; // shutdown() уже принял ответственность за эту попытку.
+            }
+            lifecycleState = LifecycleState.STOPPING;
+            updateStatus(ConnectionState.OFFLINE, false, error);
+        }
+        closeRun(run, startFailure);
+    }
 
     @Override
     public CompletionStage<ClientStatusSnapshot> getStatus() {
@@ -266,43 +274,59 @@ public class P2PClientCore implements
 
     @Override
     public CompletionStage<Void> shutdown() {
-        HeartbeatManager hbToStop;
-        TrackerGateway gatewayToClose;
-        ExecutorService fileExecutorToStop;
-        PeerServerControl serverToStop;
-
+        ClientRun run;
         synchronized (lifecycleLock) {
-            if (lifecycleState == LifecycleState.STOPPED) {
+            run = currentRun;
+            if (run == null) {
+                lifecycleState = LifecycleState.STOPPED;
+                if (currentStatus.get().trackerConnectionState() != ConnectionState.STOPPED) {
+                    updateStatus(ConnectionState.STOPPED, false, null);
+                }
                 return CompletableFuture.completedFuture(null);
             }
-
-            lifecycleState = LifecycleState.STOPPED;
-            hbToStop = this.heartbeatManager;
-            this.heartbeatManager = null;
-            gatewayToClose = this.trackerGateway;
-            this.trackerGateway = null;
-            fileExecutorToStop = this.fileExecutor;
-            serverToStop = this.peerServer;
-            this.fileExecutor = null;
-            this.shareService = null;
-            this.peerServer = null;
+            if (lifecycleState == LifecycleState.STOPPING) {
+                return run.stopped.minimalCompletionStage();
+            }
+            lifecycleState = LifecycleState.STOPPING;
             updateStatus(ConnectionState.STOPPED, false, null);
         }
+        closeRun(run, null);
+        return run.stopped.minimalCompletionStage();
+    }
 
-        RuntimeException failure = null;
-
-        if (hbToStop != null) {
-            failure = attemptCleanup(failure, hbToStop::stop);
+    private void closeRun(ClientRun run, RuntimeException startFailure) {
+        RuntimeException failure = startFailure;
+        if (run.heartbeat != null) {
+            failure = attemptCleanup(failure, run.heartbeat::stop);
         }
-        if (gatewayToClose != null) {
-            failure = attemptCleanup(failure, gatewayToClose::close);
+        if (run.gateway != null) {
+            failure = attemptCleanup(failure, run.gateway::close);
         }
-        if (fileExecutorToStop != null) {
-            failure = attemptCleanup(failure, fileExecutorToStop::shutdown);
+        if (run.files != null) {
+            failure = attemptCleanup(failure, run.files::shutdown);
         }
+        RuntimeException firstFailure = failure;
+        // Позднее открытие порта должно завершиться до единственного вызова stop().
+        run.peerReady.thenCompose(ignored -> finishCleanupWithPeerServer(run.server, firstFailure))
+            .whenComplete((ignored, cleanupFailure) -> {
+                synchronized (lifecycleLock) {
+                    currentRun = null;
+                    lifecycleState = LifecycleState.STOPPED;
+                }
+                if (cleanupFailure == null) {
+                    run.stopped.complete(null);
+                } else {
+                    run.stopped.completeExceptionally(unwrap(cleanupFailure));
+                }
+                if (!run.registered) {
+                    run.started.completeExceptionally(startFailure == null ? canceledStart() : startFailure);
+                }
+            });
+    }
 
-        return finishCleanupWithPeerServer(serverToStop, failure);
-
+    private static Throwable unwrap(Throwable failure) {
+        return failure instanceof CompletionException && failure.getCause() != null
+            ? failure.getCause() : failure;
     }
 
     private static CompletionStage<Void> finishCleanupWithPeerServer(
@@ -345,14 +369,10 @@ public class P2PClientCore implements
         return requireRunningGateway().search(query);
     }
 
-    // --- ClientEvents ---
-
     @Override
     public CompletionStage<FileManifest> getManifest(String fileId) {
         return requireRunningGateway().getManifest(fileId);
     }
-
-    // --- Не реализованные пока API ---
 
     @Override
     public CompletionStage<PeerList> getPeers(String fileId) {
@@ -382,7 +402,7 @@ public class P2PClientCore implements
                     createInvalidStateException("Ядро не запущено")
                 );
             }
-            return shareService.stopShare(shareId);
+            return currentRun.sharing.stopShare(shareId);
         }
     }
 
@@ -394,7 +414,7 @@ public class P2PClientCore implements
                     createInvalidStateException("Ядро не запущено")
                 );
             }
-            return shareService.resumeShare(shareId);
+            return currentRun.sharing.resumeShare(shareId);
         }
     }
 
@@ -406,7 +426,7 @@ public class P2PClientCore implements
                     createInvalidStateException("Ядро не запущено")
                 );
             }
-            return shareService.listShares();
+            return currentRun.sharing.listShares();
         }
     }
 
@@ -418,7 +438,7 @@ public class P2PClientCore implements
                     createInvalidStateException("Ядро не запущено")
                 );
             }
-            return shareService.refreshShares();
+            return currentRun.sharing.refreshShares();
         }
     }
 
@@ -457,8 +477,6 @@ public class P2PClientCore implements
         throw new UnsupportedOperationException("TransferApi.get ещё не реализован");
     }
 
-    // --- Внутренняя логика жизненного цикла ---
-
     @Override
     public CompletionStage<List<TransferSnapshot>> list() {
         throw new UnsupportedOperationException("TransferApi.list ещё не реализован");
@@ -469,86 +487,12 @@ public class P2PClientCore implements
         throw new UnsupportedOperationException("TransferApi.saveCopy ещё не реализован");
     }
 
-    private void completeRegistration(
-        TrackerGateway gateway,
-        ClientSettings settings,
-        Duration heartbeatInterval,
-        OperationError peerError
-    ) {
-        synchronized (lifecycleLock) {
-            if (lifecycleState != LifecycleState.STARTING || this.trackerGateway != gateway) {
-                gateway.close();
-                throw new ClientOperationException(new OperationError(
-                    ErrorCode.CANCELED,
-                    "Запуск клиента был прерван вызовом shutdown()",
-                    false
-                ));
-            }
-
-            // Пока ShareService не подключен, отправляем пустой список раздаваемых файлов
-            HeartbeatManager manager = new HeartbeatManager(
-                settings.peerId(),
-                gateway,
-                shareService::getActiveFileIds
-            );
-
-            try {
-                manager.start(heartbeatInterval);
-            } catch (RuntimeException startFailure) {
-                this.trackerGateway = null;
-                this.lifecycleState = LifecycleState.STOPPED;
-
-                attemptCleanup(startFailure, manager::stop);
-                attemptCleanup(startFailure, gateway::close);
-
-                updateStatus(
-                        ConnectionState.OFFLINE,
-                        false,
-                        extractOperationError(startFailure)
-                );
-
-                throw startFailure;
-            }
-
-            this.heartbeatManager = manager;
-            this.lifecycleState = LifecycleState.RUNNING;
-            updateStatus(ConnectionState.ONLINE, peerError == null, peerError);
-        }
-    }
-
-    private void handleStartFailure(TrackerGateway gateway, Throwable throwable) {
-        Throwable cause = (throwable instanceof CompletionException && throwable.getCause() != null)
-            ? throwable.getCause()
-            : throwable;
-
-        OperationError error = extractOperationError(cause);
-
-        synchronized (lifecycleLock) {
-            if (this.trackerGateway == gateway) {
-                this.trackerGateway = null;
-                if (lifecycleState == LifecycleState.STARTING) {
-                    lifecycleState = LifecycleState.STOPPED;
-                    updateStatus(ConnectionState.OFFLINE, false, error);
-                }
-            }
-        }
-
-        ClientOperationException failure =
-                cause instanceof ClientOperationException clientFailure
-                        ? clientFailure
-                        : new ClientOperationException(error, cause);
-
-        attemptCleanup(failure, gateway::close);
-        throw failure;
-    }
-
     private TrackerGateway requireRunningGateway() {
         synchronized (lifecycleLock) {
-            TrackerGateway gateway = this.trackerGateway;
-            if (lifecycleState != LifecycleState.RUNNING || gateway == null) {
+            if (lifecycleState != LifecycleState.RUNNING) {
                 throw createInvalidStateException("Клиент не подключен к трекеру");
             }
-            return gateway;
+            return currentRun.gateway;
         }
     }
 
@@ -571,6 +515,7 @@ public class P2PClientCore implements
         NEW,
         STARTING,
         RUNNING,
+        STOPPING,
         STOPPED
     }
 }
