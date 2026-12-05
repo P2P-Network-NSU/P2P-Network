@@ -76,7 +76,7 @@ class P2PClientCoreManualServerTest {
     }
 
     @Test
-    //@Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
+    @Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
     @Timeout(120)
     void secondClientFindsPublishedFileAndItsSource(@TempDir Path root) throws Exception {
         var tracker = new PeerAddress("localhost", 45500);
