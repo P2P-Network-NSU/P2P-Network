@@ -113,4 +113,30 @@ class LocalShareServiceTest {
         verify(publisher, times(1)).publish(manifest.capture(), eq("book.txt"), eq(""));
         assertEquals(first.getFirst().fileId(), manifest.getValue().fileId());
     }
+
+    @Test
+    void overlappingRefreshesPublishTheSameFileOnce(@TempDir Path shared)
+        throws IOException {
+        var acknowledgement = new CompletableFuture<Void>();
+        var publisher = mock(ManifestPublisher.class);
+        when(publisher.publish(any(FileManifest.class), eq("book.txt"), eq("")))
+            .thenReturn(acknowledgement);
+
+        var service = LocalShareService.create(shared, Runnable::run, publisher);
+        Files.writeString(shared.resolve("book.txt"), "chapter one");
+
+        var first = service.refreshShares().toCompletableFuture();
+        var second = service.refreshShares().toCompletableFuture();
+
+        assertFalse(first.isDone());
+        assertFalse(second.isDone());
+
+        acknowledgement.complete(null);
+
+        var firstShares = first.join();
+        assertEquals(1, firstShares.size());
+        assertEquals(firstShares, second.join());
+        verify(publisher, times(1))
+            .publish(any(FileManifest.class), eq("book.txt"), eq(""));
+    }
 }
