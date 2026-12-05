@@ -53,6 +53,8 @@ final class SequentialDownloader {
             return session.finish();
         }
 
+        session.waitingForPeers();
+
         var error = new OperationError(
             ErrorCode.SOURCE_UNAVAILABLE,
             "Закончились источники для чанка " + session.nextChunkIndex(),

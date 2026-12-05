@@ -107,4 +107,19 @@ final class DownloadSession {
         state = TransferState.DOWNLOADING;
         revision++;
     }
+
+    synchronized void waitingForPeers() {
+        if (state == TransferState.WAITING_FOR_PEERS) {
+            return;
+        }
+        if (state != TransferState.QUEUED && state != TransferState.DOWNLOADING) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Нельзя перейти в ожидание пиров из состояния " + state
+            );
+        }
+
+        activePeer = null;
+        state = TransferState.WAITING_FOR_PEERS;
+        revision++;
+    }
 }

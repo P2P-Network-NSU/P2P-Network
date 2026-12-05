@@ -1,6 +1,9 @@
 package ru.nsu.p2p.client.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -21,6 +24,8 @@ import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
+import ru.nsu.p2p.common.protocol.ProtocolRules;
+import ru.nsu.p2p.common.transfer.TransferState;
 
 class SequentialDownloaderTest {
 
@@ -105,5 +110,47 @@ class SequentialDownloaderTest {
         order.verify(assembler).acceptChunk(1, second);
         order.verify(assembler).finish();
         verify(transfer, never()).requestChunk(b, fileId, 0);
+    }
+
+    @Test
+    void waitsForPeersAndKeepsProgressWhenLastSourceDisconnects() {
+        int chunkSize = Math.toIntExact(ProtocolRules.CHUNK_SIZE_BYTES);
+        var manifest = new FileManifest(
+            "file-1", "book.bin", (long) chunkSize + 1, chunkSize,
+            List.of("hash-0", "hash-1"), "application/octet-stream"
+        );
+        var assembler = mock(ChunkAssembler.class);
+        var session = new DownloadSession("transfer-1", manifest, assembler);
+        var transfer = mock(PeerTransfer.class);
+        var downloader = new SequentialDownloader(transfer);
+        var peer = new PeerInfo(
+            "peer-a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH
+        );
+
+        byte[] firstChunk = new byte[chunkSize];
+        var disconnect = new ClientOperationException(
+            new OperationError(ErrorCode.CONNECTION_TIMEOUT, "Пир отключился", true)
+        );
+
+        when(assembler.isComplete()).thenReturn(false);
+        when(transfer.requestChunk(peer, manifest.fileId(), 0))
+            .thenReturn(CompletableFuture.completedFuture(firstChunk));
+        when(assembler.acceptChunk(0, firstChunk)).thenReturn(true);
+        when(transfer.requestChunk(peer, manifest.fileId(), 1))
+            .thenReturn(CompletableFuture.failedFuture(disconnect));
+
+        var failure = assertThrows(ClientOperationException.class,
+            () -> downloader.download(session, List.of(peer), manifest.fileId()));
+
+        assertEquals(ErrorCode.SOURCE_UNAVAILABLE, failure.getError().code());
+        assertSame(disconnect, failure.getCause());
+
+        var snapshot = session.snapshot();
+        assertEquals(TransferState.WAITING_FOR_PEERS, snapshot.state());
+        assertNull(snapshot.activePeer());
+        assertNull(snapshot.lastError());
+        assertEquals((long) chunkSize, snapshot.verifiedBytes());
+        assertEquals(1, session.nextChunkIndex());
+        verify(assembler, never()).finish();
     }
 }
