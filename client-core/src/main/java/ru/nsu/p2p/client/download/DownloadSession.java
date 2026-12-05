@@ -122,4 +122,8 @@ final class DownloadSession {
         state = TransferState.WAITING_FOR_PEERS;
         revision++;
     }
+
+    String transferId() {
+        return transferId;
+    }
 }
