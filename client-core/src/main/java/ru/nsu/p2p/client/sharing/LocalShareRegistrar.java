@@ -27,6 +27,10 @@ final class LocalShareRegistrar {
     }
 
     ShareSession getOrRegister(Path sharedFile, String title, String description, String mediaType) {
+        if (sharedFile == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException("Невалидный путь к файлу");
+        }
+
         Path path = sharedFile.toAbsolutePath().normalize();
         ShareSession existing = sessionsByPath.get(path);
         if (existing != null) {
