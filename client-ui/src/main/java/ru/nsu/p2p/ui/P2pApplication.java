@@ -123,7 +123,8 @@ public final class P2pApplication extends Application {
             String peerId = loadOrCreatePeerId(directories.settings());
 
             settings = new ClientSettings(
-                    trackerAddress, myAddress, peerId, directories.temp(),
+                    trackerAddress, myAddress, peerId,
+                    directories.temp(), directories.shared(),
                     5_000, 5_000, 5_000, 10
             );
         } catch (IOException | IllegalArgumentException error) {
@@ -205,8 +206,6 @@ public final class P2pApplication extends Application {
         stage.show();
 
         subscribeToEvents(downloadsScreen, myFilesScreen);
-        downloadsScreen.refreshTransfers();
-        myFilesScreen.refreshShares();
         showTrackerStatus(ConnectionState.CONNECTING);
         ApiResponses.request(
                 () -> apis.lifecycle().start(settings).thenCompose(ignored -> apis.lifecycle().getStatus()),
@@ -220,6 +219,9 @@ public final class P2pApplication extends Application {
                         showTrackerStatus(ConnectionState.OFFLINE);
                         System.err.println("Ошибка запуска ядра: " + ApiResponses.message(error));
                     }
+
+                    downloadsScreen.refreshTransfers();
+                    myFilesScreen.refreshShares();
                 }
         );
     }
