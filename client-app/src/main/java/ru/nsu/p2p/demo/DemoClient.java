@@ -285,6 +285,32 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
     }
 
     @Override
+    public CompletionStage<ShareSnapshot> resumeShare(String shareId) {
+        return reply(() -> {
+            ShareSnapshot share = shares.get(shareId);
+            if (share == null) {
+                throw failure(ErrorCode.NOT_FOUND, "Раздача не найдена");
+            }
+            if (share.state() == ShareState.SHARING) {
+                return share;
+            }
+            if (share.state() != ShareState.STOPPED) {
+                throw failure(ErrorCode.INVALID_STATE, "Раздача должна быть остановлена");
+            }
+
+            return saveShare(new ShareSnapshot(
+                    share.shareId(), share.fileId(), share.revision() + 1, share.fileName(),
+                    ShareState.SHARING, share.uploadedBytes(), 0, 0, null
+            ));
+        });
+    }
+
+    @Override
+    public CompletionStage<List<ShareSnapshot>> refreshShares() {
+        return listShares();
+    }
+
+    @Override
     public CompletionStage<List<ShareSnapshot>> listShares() {
         return reply(() -> List.copyOf(shares.values()));
     }
