@@ -14,6 +14,7 @@ The Group Project — P2P Network
 * [Vision проекта](https://github.com/P2P-Network-NSU/P2P-Network/wiki/Vision)
 * [Спецификация протокола](https://github.com/P2P-Network-NSU/P2P-Network/wiki/Protocol-Specification)
 * [Обзор и сравнение сетевых протоколов](https://github.com/P2P-Network-NSU/P2P-Network/wiki/Protocol-Overview-and-Comparison)
+* [Пользовательский интерфейс приложения](https://github.com/P2P-Network-NSU/P2P-Network/wiki/UI-Design)
 
 ## Запуск
 
