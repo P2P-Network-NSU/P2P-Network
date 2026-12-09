@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.file.assembler;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -36,7 +37,8 @@ class FileAssemblerFactoryTest {
             assembler.acceptChunk(0, content);
             Path savedFile = assembler.finish();
 
-            assertEquals(destination, savedFile.getParent());
+            assertTrue(Files.isSameFile(destination, savedFile.getParent()));
+            assertArrayEquals(content, Files.readAllBytes(savedFile));
             assertArrayEquals(content, Files.readAllBytes(savedFile));
         } finally {
             assembler.cancel();
