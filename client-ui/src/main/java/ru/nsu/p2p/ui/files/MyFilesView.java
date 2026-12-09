@@ -138,7 +138,7 @@ public class MyFilesView {
                 TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS
         );
 
-        TableColumn<SharedFileItem, String> nameColumn = new TableColumn<>("Имя");
+        TableColumn<SharedFileItem, String> nameColumn = new TableColumn<>("Название");
         TableColumn<SharedFileItem, Number> sizeColumn = new TableColumn<>("Размер, МиБ");
         TableColumn<SharedFileItem, ShareState> statusColumn = new TableColumn<>("Состояние");
 
