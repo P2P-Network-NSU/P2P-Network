@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.core;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 
@@ -30,6 +31,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,6 +43,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import ru.nsu.p2p.client.event.ClientEventDispatcher;
+import ru.nsu.p2p.client.file.assembler.FileAssembler;
 import ru.nsu.p2p.client.peer.PeerServerControl;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
 import ru.nsu.p2p.common.client.ClientSettings;
@@ -53,8 +57,11 @@ import ru.nsu.p2p.common.model.CatalogQuery;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerList;
+import ru.nsu.p2p.common.protocol.ProtocolRules;
+import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.PublishRequest;
 import ru.nsu.p2p.common.transfer.ShareState;
+import ru.nsu.p2p.common.utils.HashUtils;
 
 @Timeout(10)
 @ExtendWith(MockitoExtension.class)
@@ -378,11 +385,11 @@ class P2PClientCoreTest {
 
         core = new P2PClientCore(eventDispatcher, settings -> gateway,
             (address, provider) -> server);
-        core.start(settings).toCompletableFuture().join();
 
         var gatewayFailure = new IllegalStateException("Ошибка закрытия шлюза");
         doThrow(gatewayFailure).when(gateway).close();
 
+        core.start(settings).toCompletableFuture().join();
         var shutdown = core.shutdown().toCompletableFuture();
 
         verify(server).stop();
@@ -477,5 +484,89 @@ class P2PClientCoreTest {
         assertEquals("book.txt", manifest.getValue().originalName());
         assertEquals(share.fileId(), manifest.getValue().fileId());
         assertEquals(List.of(share), core.listShares().toCompletableFuture().join());
+    }
+
+    @Test
+    void shutdownReleasesAssemblerWhileDownloadIsWaitingForPeers() throws Exception {
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+        var manifest = new FileManifest(
+            fileId, "book.bin", content.length, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId), "application/octet-stream"
+        );
+        Path destination = Files.createDirectory(directories.resolve("downloads"));
+
+        var lookupStarted = new CountDownLatch(1);
+        var pendingPeers = new CompletableFuture<PeerList>();
+
+        when(gateway.register(settings.peerId(), settings.advertisedPeerAddress()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+        when(gateway.getManifest(fileId))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+        when(gateway.getPeers(fileId)).thenAnswer(call -> {
+            lookupStarted.countDown();
+            return pendingPeers;
+        });
+
+        try {
+            core.start(settings).toCompletableFuture().get(3, TimeUnit.SECONDS);
+            core.start(new DownloadRequest(fileId, destination.toString()))
+                .toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            assertTrue(lookupStarted.await(3, TimeUnit.SECONDS),
+                "Загрузка не дошла до запроса списка пиров");
+
+            core.shutdown().toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            assertTrue(pendingPeers.isCancelled());
+            try (var restored = FileAssembler.resume(
+                manifest, settings.cacheDirectory(), destination)) {
+                assertFalse(restored.hasChunk(0));
+            }
+        } finally {
+            pendingPeers.cancel(true);
+        }
+    }
+
+    @Test
+    void shutdownCancelsDownloadStartWhileManifestIsPending() throws Exception {
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+        var manifest = new FileManifest(
+            fileId, "book.bin", content.length, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId), "application/octet-stream"
+        );
+        Path destination = Files.createDirectory(directories.resolve("downloads"));
+        var pendingManifest = new CompletableFuture<FileManifest>();
+
+        when(gateway.register(settings.peerId(), settings.advertisedPeerAddress()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+        when(gateway.getManifest(fileId)).thenReturn(pendingManifest);
+
+        try {
+            core.start(settings).toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            var starting = core.start(new DownloadRequest(fileId, destination.toString()))
+                .toCompletableFuture();
+            verify(gateway).getManifest(fileId);
+            assertFalse(starting.isDone());
+
+            core.shutdown().toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            assertTrue(starting.isDone(),
+                "Ядро остановилось, но вызывающий код всё ещё ждёт start(request)");
+            var failure = assertThrows(CompletionException.class, starting::join);
+            var canceled = assertInstanceOf(ClientOperationException.class, failure.getCause());
+            assertEquals(ErrorCode.CANCELED, canceled.getError().code());
+
+            pendingManifest.complete(manifest);
+            verify(gateway, never()).getPeers(anyString());
+        } finally {
+            pendingManifest.cancel(true);
+        }
     }
 }

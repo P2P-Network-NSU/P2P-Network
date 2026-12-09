@@ -1,5 +1,147 @@
 package ru.nsu.p2p.client.download;
 
-public class DownloadSession {
+import java.nio.file.Path;
+import ru.nsu.p2p.client.error.ClientOperationExceptions;
+import ru.nsu.p2p.client.file.ChunkAssembler;
+import ru.nsu.p2p.common.error.OperationError;
+import ru.nsu.p2p.common.model.FileManifest;
+import ru.nsu.p2p.common.model.PeerInfo;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.common.transfer.TransferState;
 
+final class DownloadSession implements AutoCloseable {
+
+    private final ChunkAssembler assembler;
+    private final String transferId;
+    private final FileManifest manifest;
+    private int nextChunkIndex;
+    private long verifiedBytes;
+    private TransferState state = TransferState.QUEUED;
+    private int revision;
+    private PeerInfo activePeer;
+    private Path localPath;
+    private OperationError lastError;
+
+    DownloadSession(String transferId, FileManifest manifest, ChunkAssembler assembler) {
+        if (assembler == null || transferId == null || transferId.isBlank() || manifest == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Невалидные параметры в конструкторе сессии загрузки"
+            );
+        }
+
+        this.assembler = assembler;
+        this.transferId = transferId;
+        this.manifest = manifest;
+    }
+
+    @Override
+    public synchronized void close() {
+        assembler.close();
+    }
+
+    synchronized int nextChunkIndex() {
+        return nextChunkIndex;
+    }
+
+    synchronized void acceptChunk(int index, byte[] data) {
+        if (index != nextChunkIndex) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Ожидался чанк " + nextChunkIndex + ", получен " + index
+            );
+        }
+
+        if (!assembler.acceptChunk(index, data)) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Чанк " + index + " уже сохранён сборщиком"
+            );
+        }
+
+        nextChunkIndex++;
+        verifiedBytes += data.length;
+        revision++;
+    }
+
+    synchronized boolean isComplete() {
+        return assembler.isComplete();
+    }
+
+    synchronized Path finish() {
+        if (state == TransferState.COMPLETED) {
+            return localPath;
+        }
+
+        localPath = assembler.finish();
+        activePeer = null;
+        state = TransferState.COMPLETED;
+        revision++;
+        return localPath;
+    }
+
+    synchronized long verifiedBytes() {
+        return verifiedBytes;
+    }
+
+    synchronized TransferSnapshot snapshot() {
+        return new TransferSnapshot(
+            transferId,
+            revision,
+            manifest.fileId(),
+            manifest.originalName(),
+            state,
+            manifest.sizeBytes(),
+            verifiedBytes,
+            0,
+            activePeer,
+            localPath,
+            lastError
+        );
+    }
+
+    synchronized void downloadingFrom(PeerInfo peer) {
+        if (peer == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException("Не указан пир");
+        }
+        if (state == TransferState.COMPLETED) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Загрузка уже завершена"
+            );
+        }
+        if (state == TransferState.DOWNLOADING && peer.equals(activePeer)) {
+            return;
+        }
+
+        activePeer = peer;
+        state = TransferState.DOWNLOADING;
+        revision++;
+    }
+
+    synchronized void waitingForPeers() {
+        if (state == TransferState.WAITING_FOR_PEERS) {
+            return;
+        }
+        if (state != TransferState.QUEUED && state != TransferState.DOWNLOADING) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Нельзя перейти в ожидание пиров из состояния " + state
+            );
+        }
+
+        activePeer = null;
+        state = TransferState.WAITING_FOR_PEERS;
+        revision++;
+    }
+
+    synchronized void fail(OperationError error) {
+        if (state == TransferState.COMPLETED || state == TransferState.FAILED) {
+            return;
+        }
+
+        activePeer = null;
+        lastError = error;
+        state = TransferState.FAILED;
+        revision++;
+    }
+
+    String transferId() {
+        return transferId;
+    }
 }

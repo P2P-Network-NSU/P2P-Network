@@ -1,50 +1,327 @@
 package ru.nsu.p2p.client.download;
 
+import java.io.IOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import ru.nsu.p2p.client.error.ClientOperationExceptions;
+import ru.nsu.p2p.client.file.ChunkAssembler;
+import ru.nsu.p2p.client.file.ChunkAssemblerFactory;
+import ru.nsu.p2p.client.peer.PeerTransfer;
+import ru.nsu.p2p.client.tracker.TrackerGateway;
+import ru.nsu.p2p.common.error.ClientOperationException;
+import ru.nsu.p2p.common.error.ErrorCode;
+import ru.nsu.p2p.common.error.OperationError;
+import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.common.transfer.TransferState;
 
-public class DownloadManager implements DownloadService{
+public final class DownloadManager implements DownloadService {
+
+    private final Object preparationLock = new Object();
+    private final Set<CompletableFuture<FileManifest>> pendingManifests = new HashSet<>();
+    private boolean stopping;
+    private final TrackerGateway tracker;
+    private final ChunkAssemblerFactory assemblerFactory;
+    private final Executor fileExecutor;
+    private final SequentialDownloader downloader;
+    private final Executor downloadExecutor;
+    private final ConcurrentMap<String, DownloadSession> sessions =
+        new ConcurrentHashMap<>();
+
+    public DownloadManager(
+        TrackerGateway tracker,
+        ChunkAssemblerFactory assemblerFactory,
+        Executor fileExecutor,
+        PeerTransfer peerTransfer,
+        Executor downloadExecutor
+    ) {
+        if (tracker == null
+            || assemblerFactory == null
+            || fileExecutor == null
+            || peerTransfer == null
+            || downloadExecutor == null
+        ) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Не заданы зависимости менеджера загрузок"
+            );
+        }
+
+        this.tracker = tracker;
+        this.assemblerFactory = assemblerFactory;
+        this.fileExecutor = fileExecutor;
+        this.downloader = new SequentialDownloader(peerTransfer);
+        this.downloadExecutor = downloadExecutor;
+    }
 
     @Override
     public CompletionStage<TransferSnapshot> start(DownloadRequest request) {
-        return null;
+        if (request == null || request.fileId() == null || request.fileId().isBlank()) {
+            return CompletableFuture.failedFuture(
+                ClientOperationExceptions.createInvalidArgumentException(
+                    "Не указан идентификатор скачиваемого файла"
+                )
+            );
+        }
+        if (request.targetPath() == null || request.targetPath().isBlank()) {
+            return CompletableFuture.failedFuture(
+                ClientOperationExceptions.createInvalidArgumentException(
+                    "Не указан каталог сохранения"
+                )
+            );
+        }
+
+        Path destination;
+        try {
+            destination = Path.of(request.targetPath());
+        } catch (InvalidPathException e) {
+            return CompletableFuture.failedFuture(
+                ClientOperationExceptions.createInvalidArgumentException(
+                    "Некорректный путь к каталогу сохранения"
+                )
+            );
+        }
+
+        return requestManifest(request.fileId())
+            .thenApplyAsync(manifest -> {
+                DownloadSession session = prepareSession(
+                    request.fileId(), manifest, destination
+                );
+                register(session);
+
+                TransferSnapshot queued = session.snapshot();
+                try {
+                    downloadExecutor.execute(() -> runDownload(session, request.fileId()));
+                } catch (RejectedExecutionException e) {
+                    var failure = new OperationError(
+                        ErrorCode.INVALID_STATE,
+                        "Исполнитель загрузок уже остановлен",
+                        false
+                    );
+                    session.fail(failure);
+                    throw new ClientOperationException(failure, e);
+                }
+                return queued;
+            }, fileExecutor);
+    }
+
+    private void runDownload(DownloadSession session, String fileId) {
+        try {
+            var sources = DownloadAwait.await(
+                tracker.getPeers(fileId),
+                "Ожидание списка пиров прервано"
+            );
+            downloader.download(session, sources.peers(), fileId);
+        } catch (CompletionException e) {
+            recordFailure(session, e.getCause() == null ? e : e.getCause());
+        } catch (RuntimeException e) {
+            recordFailure(session, e);
+        }
+    }
+
+    private void recordFailure(DownloadSession session, Throwable cause) {
+        if (session.snapshot().state() == TransferState.WAITING_FOR_PEERS) {
+            return;
+        }
+
+        if (cause instanceof ClientOperationException failure) {
+            session.fail(failure.getError());
+        } else {
+            session.fail(new OperationError(
+                ErrorCode.INVALID_STATE,
+                "Непредвиденная ошибка загрузки: " + cause,
+                false
+            ));
+        }
+    }
+
+    private DownloadSession prepareSession(
+        String requestedFileId,
+        FileManifest manifest,
+        Path destination
+    ) {
+        if (manifest == null || !requestedFileId.equals(manifest.fileId())) {
+            throw new ClientOperationException(new OperationError(
+                ErrorCode.INCOMPATIBLE_MANIFEST,
+                "Манифест не соответствует запрошенному файлу",
+                false
+            ));
+        }
+
+        String transferId = UUID.randomUUID().toString();
+        try {
+            ChunkAssembler assembler = assemblerFactory.create(manifest, destination);
+            return new DownloadSession(transferId, manifest, assembler);
+        } catch (IOException e) {
+            throw new ClientOperationException(new OperationError(
+                ErrorCode.IO_ERROR,
+                "Не удалось создать сборщик для файла " + requestedFileId,
+                false
+            ), e);
+        }
+    }
+
+    @Override
+    public void stopAcceptingDownloads() {
+        List<CompletableFuture<FileManifest>> pending;
+
+        synchronized (preparationLock) {
+            stopping = true;
+            pending = List.copyOf(pendingManifests);
+            pendingManifests.clear();
+        }
+
+        for (var manifest : pending) {
+            manifest.completeExceptionally(startCanceled());
+        }
     }
 
     @Override
     public CompletionStage<TransferSnapshot> pause(String transferId) {
-        return null;
+        return CompletableFuture.failedFuture(
+            new UnsupportedOperationException("pause ещё не реализован")
+        );
     }
 
     @Override
     public CompletionStage<TransferSnapshot> resume(String transferId) {
-        return null;
+        return CompletableFuture.failedFuture(
+            new UnsupportedOperationException("resume ещё не реализован")
+        );
     }
 
     @Override
     public CompletionStage<TransferSnapshot> cancel(String transferId) {
-        return null;
+        return CompletableFuture.failedFuture(
+            new UnsupportedOperationException("cancel ещё не реализован")
+        );
     }
+
 
     @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {
-        return null;
+        if (transferId == null || transferId.isBlank()) {
+            return CompletableFuture.failedFuture(
+                ClientOperationExceptions.createInvalidArgumentException(
+                    "Не указан идентификатор загрузки"
+                )
+            );
+        }
+
+        var session = sessions.get(transferId);
+        if (session == null) {
+            var error = new OperationError(
+                ErrorCode.NOT_FOUND,
+                "Загрузка не найдена: " + transferId,
+                false
+            );
+            return CompletableFuture.failedFuture(new ClientOperationException(error));
+        }
+
+        return CompletableFuture.completedFuture(session.snapshot());
     }
+
 
     @Override
     public CompletionStage<List<TransferSnapshot>> list() {
-        return null;
+        var snapshots = sessions.values().stream()
+            .map(DownloadSession::snapshot)
+            .toList();
+
+        return CompletableFuture.completedFuture(snapshots);
     }
 
     @Override
     public CompletionStage<String> saveCopy(String transferId, Path targetPath) {
-        return null;
+        return CompletableFuture.failedFuture(
+            new UnsupportedOperationException("saveCopy ещё не реализован")
+        );
     }
 
     @Override
     public void prioritizeOffset(String transferId, long byteOffset) {
+        throw new UnsupportedOperationException("prioritizeOffset ещё не реализован");
+    }
 
+    @Override
+    public void closeSessions() {
+        RuntimeException firstFailure = null;
+
+        for (DownloadSession session : sessions.values()) {
+            try {
+                session.close();
+            } catch (RuntimeException failure) {
+                if (firstFailure == null) {
+                    firstFailure = failure;
+                } else if (failure != firstFailure) {
+                    firstFailure.addSuppressed(failure);
+                }
+            }
+        }
+
+        if (firstFailure != null) {
+            throw firstFailure;
+        }
+    }
+
+    void register(DownloadSession session) {
+        var previous = sessions.putIfAbsent(session.transferId(), session);
+        if (previous != null) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Загрузка уже зарегистрирована: " + session.transferId()
+            );
+        }
+    }
+
+    private CompletionStage<FileManifest> requestManifest(String fileId) {
+        var pending = new CompletableFuture<FileManifest>();
+
+        synchronized (preparationLock) {
+            if (stopping) {
+                return CompletableFuture.failedFuture(startCanceled());
+            }
+            pendingManifests.add(pending);
+        }
+
+        pending.whenComplete((manifest, failure) -> {
+            synchronized (preparationLock) {
+                pendingManifests.remove(pending);
+            }
+        });
+
+        try {
+            tracker.getManifest(fileId).whenComplete((manifest, failure) -> {
+                if (failure != null) {
+                    pending.completeExceptionally(failure);
+                } else {
+                    pending.complete(manifest);
+                }
+            });
+        } catch (RuntimeException failure) {
+            pending.completeExceptionally(failure);
+        }
+
+        return pending;
+    }
+
+    private static ClientOperationException startCanceled() {
+        return new ClientOperationException(
+            new OperationError(
+                ErrorCode.CANCELED,
+                "Подготовка загрузки прервана остановкой клиента",
+                false
+            )
+        );
     }
 }

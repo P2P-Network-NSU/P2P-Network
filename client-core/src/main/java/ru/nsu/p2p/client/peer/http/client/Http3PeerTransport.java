@@ -4,7 +4,6 @@ import static ru.nsu.p2p.client.error.ClientOperationExceptions.createInvalidSta
 
 import java.net.http.HttpClient;
 import java.time.Duration;
-
 import ru.nsu.p2p.client.http.AbstractHttp3Transport;
 import tech.kwik.flupke.Http3ClientBuilder;
 
@@ -23,6 +22,8 @@ final class Http3PeerTransport extends AbstractHttp3Transport {
             return new Http3ClientBuilder()
                 .connectTimeout(connectTimeout)
                 .disableCertificateCheck()
+                .connectTimeout(Duration.ofSeconds(5))
+                // тайм-аут подключения (полезно для демонстрации). По умолчанию 35 сек.
                 .build();
         } catch (Exception e) {
             throw createInvalidStateException(

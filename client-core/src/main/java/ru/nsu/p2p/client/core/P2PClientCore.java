@@ -16,8 +16,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import ru.nsu.p2p.client.download.DownloadManager;
+import ru.nsu.p2p.client.download.DownloadService;
 import ru.nsu.p2p.client.event.ClientEventDispatcher;
+import ru.nsu.p2p.client.file.assembler.FileAssemblerFactory;
 import ru.nsu.p2p.client.peer.PeerServerControl;
+import ru.nsu.p2p.client.peer.http.client.Http3PeerTransfer;
 import ru.nsu.p2p.client.peer.http.server.Http3PeerServer;
 import ru.nsu.p2p.client.sharing.LocalShareService;
 import ru.nsu.p2p.client.sharing.SharedFileProvider;
@@ -83,6 +87,9 @@ public class P2PClientCore implements
         ExecutorService files;
         PeerServerControl server;
         CompletionStage<OperationError> peerReady = CompletableFuture.completedFuture(null);
+        DownloadService downloads;
+        Http3PeerTransfer peerTransfer;
+        ExecutorService downloadExecutor;
     }
 
     public P2PClientCore() {
@@ -194,6 +201,16 @@ public class P2PClientCore implements
             try {
                 run.gateway = gatewayFactory.apply(settings);
                 run.files = Executors.newSingleThreadExecutor();
+                run.peerTransfer = new Http3PeerTransfer(settings.chunkTimeoutMs());
+                run.downloadExecutor = Executors.newVirtualThreadPerTaskExecutor();
+
+                run.downloads = new DownloadManager(
+                    run.gateway,
+                    new FileAssemblerFactory(settings.cacheDirectory()),
+                    run.files,
+                    run.peerTransfer,
+                    run.downloadExecutor
+                );
                 run.sharing = LocalShareService.create(
                     settings.sharedDirectory(),
                     run.files,
@@ -301,8 +318,17 @@ public class P2PClientCore implements
 
     private void closeRun(ClientRun run, RuntimeException startFailure) {
         RuntimeException failure = startFailure;
+        if (run.downloads != null) {
+            failure = attemptCleanup(failure, run.downloads::stopAcceptingDownloads);
+        }
         if (run.heartbeat != null) {
             failure = attemptCleanup(failure, run.heartbeat::stop);
+        }
+        if (run.downloadExecutor != null) {
+            failure = attemptCleanup(failure, run.downloadExecutor::shutdownNow);
+        }
+        if (run.peerTransfer != null) {
+            failure = attemptCleanup(failure, run.peerTransfer::close);
         }
         if (run.gateway != null) {
             failure = attemptCleanup(failure, run.gateway::close);
@@ -313,6 +339,25 @@ public class P2PClientCore implements
         RuntimeException firstFailure = failure;
         // Позднее открытие порта должно завершиться до единственного вызова stop().
         run.peerReady.thenCompose(ignored -> finishCleanupWithPeerServer(run.server, firstFailure))
+            .handleAsync((ignored, previousFailure) -> {
+                Throwable primary = previousFailure == null ? null : unwrap(previousFailure);
+
+                try {
+                    finishDownloadCleanup(run);
+                } catch (RuntimeException downloadFailure) {
+                    if (primary == null) {
+                        throw downloadFailure;
+                    }
+                    if (primary != downloadFailure) {
+                        primary.addSuppressed(downloadFailure);
+                    }
+                }
+
+                if (primary != null) {
+                    throw new CompletionException(primary);
+                }
+                return (Void) null;
+            }, task -> Thread.ofVirtual().name("p2p-client-cleanup").start(task))
             .whenComplete((ignored, cleanupFailure) -> {
                 synchronized (lifecycleLock) {
                     currentRun = null;
@@ -327,6 +372,18 @@ public class P2PClientCore implements
                     run.started.completeExceptionally(startFailure == null ? canceledStart() : startFailure);
                 }
             });
+    }
+
+    private static void finishDownloadCleanup(ClientRun run) {
+        if (run.files != null) {
+            run.files.close();
+        }
+        if (run.downloadExecutor != null) {
+            run.downloadExecutor.close();
+        }
+        if (run.downloads != null) {
+            run.downloads.closeSessions();
+        }
     }
 
     private static Throwable unwrap(Throwable failure) {
@@ -467,7 +524,7 @@ public class P2PClientCore implements
 
     @Override
     public CompletionStage<TransferSnapshot> start(DownloadRequest request) {
-        throw new UnsupportedOperationException("TransferApi.start ещё не реализован");
+        return withDownloads(downloads -> downloads.start(request));
     }
 
     @Override
@@ -487,12 +544,12 @@ public class P2PClientCore implements
 
     @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.get ещё не реализован");
+        return withDownloads(downloads -> downloads.get(transferId));
     }
 
     @Override
     public CompletionStage<List<TransferSnapshot>> list() {
-        throw new UnsupportedOperationException("TransferApi.list ещё не реализован");
+        return withDownloads(DownloadService::list);
     }
 
     @Override
@@ -522,6 +579,19 @@ public class P2PClientCore implements
         );
         currentStatus.set(snapshot);
         eventDispatcher.publishClientStatusUpdated(snapshot);
+    }
+
+    private <T> CompletionStage<T> withDownloads(
+        Function<DownloadService, CompletionStage<T>> operation
+    ) {
+        synchronized (lifecycleLock) {
+            if (lifecycleState != LifecycleState.RUNNING) {
+                return CompletableFuture.failedFuture(
+                    createInvalidStateException("Ядро не запущено")
+                );
+            }
+            return operation.apply(currentRun.downloads);
+        }
     }
 
     private enum LifecycleState {

@@ -10,7 +10,7 @@ import java.util.BitSet;
 import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.common.model.FileManifest;
 
-public final class FileAssembler implements ChunkAssembler, AutoCloseable {
+public final class FileAssembler implements ChunkAssembler {
 
     private final ChunkLayout layout;
     private final AssemblyFiles files;
