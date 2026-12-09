@@ -336,6 +336,25 @@ public class P2PClientCore implements
         RuntimeException firstFailure = failure;
         // Позднее открытие порта должно завершиться до единственного вызова stop().
         run.peerReady.thenCompose(ignored -> finishCleanupWithPeerServer(run.server, firstFailure))
+            .handleAsync((ignored, previousFailure) -> {
+                Throwable primary = previousFailure == null ? null : unwrap(previousFailure);
+
+                try {
+                    finishDownloadCleanup(run);
+                } catch (RuntimeException downloadFailure) {
+                    if (primary == null) {
+                        throw downloadFailure;
+                    }
+                    if (primary != downloadFailure) {
+                        primary.addSuppressed(downloadFailure);
+                    }
+                }
+
+                if (primary != null) {
+                    throw new CompletionException(primary);
+                }
+                return (Void) null;
+            }, task -> Thread.ofVirtual().name("p2p-client-cleanup").start(task))
             .whenComplete((ignored, cleanupFailure) -> {
                 synchronized (lifecycleLock) {
                     currentRun = null;
@@ -350,6 +369,18 @@ public class P2PClientCore implements
                     run.started.completeExceptionally(startFailure == null ? canceledStart() : startFailure);
                 }
             });
+    }
+
+    private static void finishDownloadCleanup(ClientRun run) {
+        if (run.files != null) {
+            run.files.close();
+        }
+        if (run.downloadExecutor != null) {
+            run.downloadExecutor.close();
+        }
+        if (run.downloads != null) {
+            run.downloads.closeSessions();
+        }
     }
 
     private static Throwable unwrap(Throwable failure) {
