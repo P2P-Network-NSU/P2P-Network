@@ -9,14 +9,18 @@ import tech.kwik.flupke.Http3ClientBuilder;
 
 final class Http3PeerTransport extends AbstractHttp3Transport {
 
+    private final Duration connectTimeout;
+
     Http3PeerTransport(int chunkTimeoutMs) {
         super(chunkTimeoutMs);
+        this.connectTimeout = Duration.ofMillis(chunkTimeoutMs);
     }
 
     @Override
     protected HttpClient createHttpClient() {
         try {
             return new Http3ClientBuilder()
+                .connectTimeout(connectTimeout)
                 .disableCertificateCheck()
                 .connectTimeout(Duration.ofSeconds(5))
                 // тайм-аут подключения (полезно для демонстрации). По умолчанию 35 сек.

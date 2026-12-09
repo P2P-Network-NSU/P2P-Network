@@ -1,6 +1,5 @@
 package ru.nsu.p2p.ui.files;
 
-import javafx.application.Platform;
 import javafx.beans.property.*;
 import javafx.concurrent.Task;
 import javafx.geometry.Pos;
@@ -18,20 +17,21 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
+import ru.nsu.p2p.common.api.ShareApi;
+import ru.nsu.p2p.common.transfer.ShareSnapshot;
 import ru.nsu.p2p.common.transfer.ShareState;
 
 import java.awt.Desktop;
 import java.io.File;
-import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
+import ru.nsu.p2p.ui.api.ApiResponses;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
 
 import javafx.scene.Parent;
@@ -61,6 +61,9 @@ public class MyFilesView {
     private final Button refreshButton = new Button("Обновить");
 
     private final SharedFilesService sharedFilesService;
+    private final ShareApi shareApi;
+    private final Label shareStatus = new Label("Получение списка раздач…");
+    private ShareSnapshot latestShare;
 
     private final VBox statusBar = new VBox();
 
@@ -68,11 +71,14 @@ public class MyFilesView {
     private final BooleanProperty fileOperationRunning =
             new SimpleBooleanProperty(false);
 
-    public MyFilesView(Stage stage, SharedFilesService sharedFilesService, Executor fileExecutor) {
+    public MyFilesView(
+            Stage stage, SharedFilesService sharedFilesService, Executor fileExecutor, ShareApi shareApi
+    ) {
         this.stage = stage;
         this.sharedFilesService = sharedFilesService;
         this.sharedDirectory = sharedFilesService.getDirectory();
         this.fileExecutor = fileExecutor;
+        this.shareApi = shareApi;
         this.root = createView();
     }
 
@@ -86,6 +92,27 @@ public class MyFilesView {
 
     public boolean isFileOperationRunning() {
         return fileOperationRunning.get();
+    }
+
+    public void refreshShares() {
+        ApiResponses.request(shareApi::listShares, (shares, error) -> {
+            if (error != null) {
+                shareStatus.setText("Ошибка списка раздач. " + ApiResponses.message(error));
+            } else if (!shares.isEmpty()) {
+                showShare(shares.getFirst());
+            } else if (latestShare == null) {
+                shareStatus.setText("Раздач в каталоге пока нет");
+            }
+        });
+    }
+
+    public void showShare(ShareSnapshot share) {
+        if (latestShare != null && latestShare.shareId().equals(share.shareId())
+                && latestShare.revision() > share.revision()) {
+            return;
+        }
+        latestShare = share;
+        shareStatus.setText("Раздача в каталоге: " + share.fileName() + " · " + share.state());
     }
 
     private Parent createView() {
@@ -303,7 +330,8 @@ public class MyFilesView {
                 fileActions,
                 files,
                 new Separator(),
-                statusBar
+                statusBar,
+                shareStatus
         );
 
         myFilesView.getStyleClass().add("my-files-view");
