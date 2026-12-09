@@ -3,7 +3,9 @@ package ru.nsu.p2p.client.download;
 import java.io.IOException;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -27,11 +29,16 @@ import ru.nsu.p2p.common.transfer.TransferState;
 
 public final class DownloadManager implements DownloadService {
 
+    private final Object preparationLock = new Object();
+    private final Set<CompletableFuture<FileManifest>> pendingManifests = new HashSet<>();
+    private boolean stopping;
     private final TrackerGateway tracker;
     private final ChunkAssemblerFactory assemblerFactory;
     private final Executor fileExecutor;
     private final SequentialDownloader downloader;
     private final Executor downloadExecutor;
+    private final ConcurrentMap<String, DownloadSession> sessions =
+        new ConcurrentHashMap<>();
 
     public DownloadManager(
         TrackerGateway tracker,
@@ -57,9 +64,6 @@ public final class DownloadManager implements DownloadService {
         this.downloader = new SequentialDownloader(peerTransfer);
         this.downloadExecutor = downloadExecutor;
     }
-
-    private final ConcurrentMap<String, DownloadSession> sessions =
-        new ConcurrentHashMap<>();
 
     @Override
     public CompletionStage<TransferSnapshot> start(DownloadRequest request) {
@@ -89,7 +93,7 @@ public final class DownloadManager implements DownloadService {
             );
         }
 
-        return tracker.getManifest(request.fileId())
+        return requestManifest(request.fileId())
             .thenApplyAsync(manifest -> {
                 DownloadSession session = prepareSession(
                     request.fileId(), manifest, destination
@@ -165,6 +169,21 @@ public final class DownloadManager implements DownloadService {
                 "Не удалось создать сборщик для файла " + requestedFileId,
                 false
             ), e);
+        }
+    }
+
+    @Override
+    public void stopAcceptingDownloads() {
+        List<CompletableFuture<FileManifest>> pending;
+
+        synchronized (preparationLock) {
+            stopping = true;
+            pending = List.copyOf(pendingManifests);
+            pendingManifests.clear();
+        }
+
+        for (var manifest : pending) {
+            manifest.completeExceptionally(startCanceled());
         }
     }
 
@@ -263,5 +282,46 @@ public final class DownloadManager implements DownloadService {
                 "Загрузка уже зарегистрирована: " + session.transferId()
             );
         }
+    }
+
+    private CompletionStage<FileManifest> requestManifest(String fileId) {
+        var pending = new CompletableFuture<FileManifest>();
+
+        synchronized (preparationLock) {
+            if (stopping) {
+                return CompletableFuture.failedFuture(startCanceled());
+            }
+            pendingManifests.add(pending);
+        }
+
+        pending.whenComplete((manifest, failure) -> {
+            synchronized (preparationLock) {
+                pendingManifests.remove(pending);
+            }
+        });
+
+        try {
+            tracker.getManifest(fileId).whenComplete((manifest, failure) -> {
+                if (failure != null) {
+                    pending.completeExceptionally(failure);
+                } else {
+                    pending.complete(manifest);
+                }
+            });
+        } catch (RuntimeException failure) {
+            pending.completeExceptionally(failure);
+        }
+
+        return pending;
+    }
+
+    private static ClientOperationException startCanceled() {
+        return new ClientOperationException(
+            new OperationError(
+                ErrorCode.CANCELED,
+                "Подготовка загрузки прервана остановкой клиента",
+                false
+            )
+        );
     }
 }

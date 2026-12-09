@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.core;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 
@@ -526,6 +527,46 @@ class P2PClientCoreTest {
             }
         } finally {
             pendingPeers.cancel(true);
+        }
+    }
+
+    @Test
+    void shutdownCancelsDownloadStartWhileManifestIsPending() throws Exception {
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+        var manifest = new FileManifest(
+            fileId, "book.bin", content.length, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId), "application/octet-stream"
+        );
+        Path destination = Files.createDirectory(directories.resolve("downloads"));
+        var pendingManifest = new CompletableFuture<FileManifest>();
+
+        when(gateway.register(settings.peerId(), settings.advertisedPeerAddress()))
+            .thenReturn(CompletableFuture.completedFuture(Duration.ofSeconds(30)));
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+        when(gateway.getManifest(fileId)).thenReturn(pendingManifest);
+
+        try {
+            core.start(settings).toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            var starting = core.start(new DownloadRequest(fileId, destination.toString()))
+                .toCompletableFuture();
+            verify(gateway).getManifest(fileId);
+            assertFalse(starting.isDone());
+
+            core.shutdown().toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            assertTrue(starting.isDone(),
+                "Ядро остановилось, но вызывающий код всё ещё ждёт start(request)");
+            var failure = assertThrows(CompletionException.class, starting::join);
+            var canceled = assertInstanceOf(ClientOperationException.class, failure.getCause());
+            assertEquals(ErrorCode.CANCELED, canceled.getError().code());
+
+            pendingManifest.complete(manifest);
+            verify(gateway, never()).getPeers(anyString());
+        } finally {
+            pendingManifest.cancel(true);
         }
     }
 }

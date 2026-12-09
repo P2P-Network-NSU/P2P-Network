@@ -16,4 +16,6 @@ public interface DownloadService extends TransferApi {
      * Вызывается после завершения подготовки сессий и фоновых скачиваний.
      */
     void closeSessions();
+
+    void stopAcceptingDownloads();
 }

@@ -318,6 +318,9 @@ public class P2PClientCore implements
 
     private void closeRun(ClientRun run, RuntimeException startFailure) {
         RuntimeException failure = startFailure;
+        if (run.downloads != null) {
+            failure = attemptCleanup(failure, run.downloads::stopAcceptingDownloads);
+        }
         if (run.heartbeat != null) {
             failure = attemptCleanup(failure, run.heartbeat::stop);
         }
