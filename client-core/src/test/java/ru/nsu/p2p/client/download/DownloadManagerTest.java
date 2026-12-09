@@ -1,7 +1,5 @@
 package ru.nsu.p2p.client.download;
 
-
-
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -19,7 +17,9 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +27,7 @@ import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.client.file.ChunkAssemblerFactory;
 import ru.nsu.p2p.client.peer.PeerTransfer;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
+import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
@@ -177,5 +178,58 @@ class DownloadManagerTest {
         assertNull(completed.lastError());
         verify(transfer).requestChunk(peer, fileId, 0);
         verify(assembler).finish();
+    }
+
+    @Test
+    void interruptStopsPendingPeerLookupBeforeAnyChunkIsRequested(@TempDir Path downloads)
+        throws Exception {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var manifest = new FileManifest(
+            "file-1", "book.txt", 3, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("chunk-hash"), "text/plain"
+        );
+        var lookupStarted = new CountDownLatch(1);
+        var pendingPeers = new CompletableFuture<PeerList>();
+
+        when(tracker.getManifest(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+        when(factory.create(manifest, downloads)).thenReturn(assembler);
+        when(tracker.getPeers(manifest.fileId())).thenAnswer(call -> {
+            lookupStarted.countDown();
+            return pendingPeers;
+        });
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var manager = new DownloadManager(
+                tracker, factory, Runnable::run, transfer, workers
+            );
+
+            try {
+                var request = new DownloadRequest(manifest.fileId(), downloads.toString());
+                var queued = manager.start(request).toCompletableFuture()
+                    .get(2, TimeUnit.SECONDS);
+
+                assertTrue(lookupStarted.await(2, TimeUnit.SECONDS),
+                    "Менеджер не запросил список пиров");
+
+                workers.shutdownNow();
+
+                assertTrue(workers.awaitTermination(2, TimeUnit.SECONDS),
+                    "Рабочая задача продолжает ждать ответа трекера");
+                assertTrue(pendingPeers.isCancelled());
+
+                var snapshot = manager.get(queued.transferId()).toCompletableFuture().join();
+                assertEquals(ErrorCode.CANCELED, snapshot.lastError().code());
+                assertEquals(0L, snapshot.verifiedBytes());
+                verifyNoInteractions(transfer);
+                verify(assembler, never()).finish();
+            } finally {
+                pendingPeers.cancel(true);
+            }
+        }
     }
 }

@@ -65,25 +65,10 @@ final class SequentialDownloader {
     }
 
     private byte[] requestChunk(PeerInfo peer, String fileId, int index) {
-        var response = peerTransfer.requestChunk(peer, fileId, index)
-            .toCompletableFuture();
-
-        try {
-            return response.get();
-        } catch (InterruptedException e) {
-            response.cancel(true);
-            Thread.currentThread().interrupt();
-
-            throw new ClientOperationException(
-                new OperationError(ErrorCode.CANCELED, "Ожидание чанка прервано", false),
-                e
-            );
-        } catch (ExecutionException e) {
-            if (e.getCause() instanceof ClientOperationException failure) {
-                throw failure;
-            }
-            throw new CompletionException(e.getCause());
-        }
+        return DownloadAwait.await(
+            peerTransfer.requestChunk(peer, fileId, index),
+            "Ожидание чанка прервано"
+        );
     }
 
     private boolean canSwitchPeer(ClientOperationException failure) {

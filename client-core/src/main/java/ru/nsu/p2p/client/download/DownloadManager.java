@@ -114,7 +114,10 @@ public final class DownloadManager implements DownloadService {
 
     private void runDownload(DownloadSession session, String fileId) {
         try {
-            var sources = tracker.getPeers(fileId).toCompletableFuture().join();
+            var sources = DownloadAwait.await(
+                tracker.getPeers(fileId),
+                "Ожидание списка пиров прервано"
+            );
             downloader.download(session, sources.peers(), fileId);
         } catch (CompletionException e) {
             recordFailure(session, e.getCause() == null ? e : e.getCause());
