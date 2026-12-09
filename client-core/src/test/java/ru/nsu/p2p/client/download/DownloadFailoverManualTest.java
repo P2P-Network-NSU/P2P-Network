@@ -61,7 +61,7 @@ class DownloadFailoverManualTest {
     Path root;
 
     @Test
-    @Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
+    //@Disabled("Ручной тест: перед запуском поднимите TrackerMain на UDP-порту 45500")
     @Timeout(150)
     void continuesFromSecondChunkWhenFirstSourceDisconnects() throws Exception {
         var trace = new TestTrace();

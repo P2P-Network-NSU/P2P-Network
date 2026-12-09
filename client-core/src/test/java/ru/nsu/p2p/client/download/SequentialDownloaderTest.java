@@ -1,9 +1,15 @@
 package ru.nsu.p2p.client.download;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -14,6 +20,10 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.client.file.ChunkAssembler;
@@ -152,5 +162,62 @@ class SequentialDownloaderTest {
         assertEquals((long) chunkSize, snapshot.verifiedBytes());
         assertEquals(1, session.nextChunkIndex());
         verify(assembler, never()).finish();
+    }
+
+    @Test
+    void interruptStopsPendingChunkWithoutWritingOrSwitchingPeer() throws Exception {
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+        var downloader = new SequentialDownloader(transfer);
+
+        var manifest = new FileManifest(
+            "file-1", "book.bin", 3, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("chunk-hash"), "application/octet-stream"
+        );
+        var session = new DownloadSession("transfer-1", manifest, assembler);
+        var first = new PeerInfo(
+            "peer-a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH
+        );
+        var second = new PeerInfo(
+            "peer-b", new PeerAddress("127.0.0.1", 6882), Instant.EPOCH
+        );
+
+        var requestSent = new CountDownLatch(1);
+        var pendingResponse = new CompletableFuture<byte[]>();
+        when(transfer.requestChunk(first, manifest.fileId(), 0)).thenAnswer(call -> {
+            requestSent.countDown();
+            return pendingResponse;
+        });
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var task = workers.submit(
+                () -> downloader.download(session, List.of(first, second), manifest.fileId())
+            );
+
+            try {
+                assertTrue(requestSent.await(2, TimeUnit.SECONDS),
+                    "Загрузчик не запросил первый чанк");
+
+                workers.shutdownNow();
+
+                var failure = assertThrows(
+                    ExecutionException.class,
+                    () -> task.get(2, TimeUnit.SECONDS)
+                );
+                var canceled = assertInstanceOf(
+                    ClientOperationException.class, failure.getCause()
+                );
+                assertEquals(ErrorCode.CANCELED, canceled.getError().code());
+
+                assertTrue(pendingResponse.isCancelled());
+                assertEquals(0, session.nextChunkIndex());
+                verify(assembler, never()).acceptChunk(anyInt(), any(byte[].class));
+                verify(assembler, never()).finish();
+                verify(transfer, never()).requestChunk(eq(second), anyString(), anyInt());
+            } finally {
+                // Даёт завершиться и старой реализации с join(), если тест упал.
+                pendingResponse.cancel(true);
+            }
+        }
     }
 }

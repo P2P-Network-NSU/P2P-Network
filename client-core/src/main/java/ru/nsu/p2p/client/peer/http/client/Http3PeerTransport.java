@@ -18,7 +18,7 @@ final class Http3PeerTransport extends AbstractHttp3Transport {
         try {
             return new Http3ClientBuilder()
                 .disableCertificateCheck()
-                //.connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(Duration.ofSeconds(5))
                 // тайм-аут подключения (полезно для демонстрации). По умолчанию 35 сек.
                 .build();
         } catch (Exception e) {

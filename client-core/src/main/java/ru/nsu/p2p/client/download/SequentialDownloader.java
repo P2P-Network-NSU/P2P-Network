@@ -3,6 +3,7 @@ package ru.nsu.p2p.client.download;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.peer.PeerTransfer;
 import ru.nsu.p2p.common.error.ClientOperationException;
@@ -64,15 +65,24 @@ final class SequentialDownloader {
     }
 
     private byte[] requestChunk(PeerInfo peer, String fileId, int index) {
+        var response = peerTransfer.requestChunk(peer, fileId, index)
+            .toCompletableFuture();
+
         try {
-            return peerTransfer.requestChunk(peer, fileId, index)
-                .toCompletableFuture()
-                .join();
-        } catch (CompletionException e) {
+            return response.get();
+        } catch (InterruptedException e) {
+            response.cancel(true);
+            Thread.currentThread().interrupt();
+
+            throw new ClientOperationException(
+                new OperationError(ErrorCode.CANCELED, "Ожидание чанка прервано", false),
+                e
+            );
+        } catch (ExecutionException e) {
             if (e.getCause() instanceof ClientOperationException failure) {
                 throw failure;
             }
-            throw e;
+            throw new CompletionException(e.getCause());
         }
     }
 
