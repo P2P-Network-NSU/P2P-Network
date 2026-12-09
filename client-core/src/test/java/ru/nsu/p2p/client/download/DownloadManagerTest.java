@@ -3,8 +3,10 @@ package ru.nsu.p2p.client.download;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -16,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -27,7 +30,9 @@ import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.client.file.ChunkAssemblerFactory;
 import ru.nsu.p2p.client.peer.PeerTransfer;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
+import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
+import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
@@ -231,5 +236,44 @@ class DownloadManagerTest {
                 pendingPeers.cancel(true);
             }
         }
+    }
+
+    @Test
+    void closeSessionsAttemptsEveryAssemblerAndPreservesBothErrors() {
+        var manager = new DownloadManager(
+            mock(TrackerGateway.class),
+            mock(ChunkAssemblerFactory.class),
+            Runnable::run,
+            mock(PeerTransfer.class),
+            Runnable::run
+        );
+        var manifest = new FileManifest(
+            "file-1", "book.txt", 3, ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("chunk-hash"), "text/plain"
+        );
+
+        var firstAssembler = mock(ChunkAssembler.class);
+        var secondAssembler = mock(ChunkAssembler.class);
+        manager.register(new DownloadSession("transfer-1", manifest, firstAssembler));
+        manager.register(new DownloadSession("transfer-2", manifest, secondAssembler));
+
+        var firstError = new ClientOperationException(
+            new OperationError(ErrorCode.IO_ERROR, "Ошибка закрытия первого файла", false)
+        );
+        var secondError = new ClientOperationException(
+            new OperationError(ErrorCode.IO_ERROR, "Ошибка закрытия второго файла", false)
+        );
+        doThrow(firstError).when(firstAssembler).close();
+        doThrow(secondError).when(secondAssembler).close();
+
+        var thrown = assertThrows(ClientOperationException.class, manager::closeSessions);
+
+        verify(firstAssembler).close();
+        verify(secondAssembler).close();
+        assertEquals(1, thrown.getSuppressed().length);
+        assertEquals(
+            Set.of(firstError, secondError),
+            Set.of(thrown, thrown.getSuppressed()[0])
+        );
     }
 }

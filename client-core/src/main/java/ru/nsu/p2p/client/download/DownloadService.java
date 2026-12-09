@@ -10,4 +10,10 @@ import ru.nsu.p2p.common.transfer.TransferSnapshot;
 public interface DownloadService extends TransferApi {
 
     void prioritizeOffset(String transferId, long byteOffset);
+
+    /**
+     * Закрывает сборщики всех сессий, сохраняя подтверждённые чанки.
+     * Вызывается после завершения подготовки сессий и фоновых скачиваний.
+     */
+    void closeSessions();
 }

@@ -235,6 +235,27 @@ public final class DownloadManager implements DownloadService {
         throw new UnsupportedOperationException("prioritizeOffset ещё не реализован");
     }
 
+    @Override
+    public void closeSessions() {
+        RuntimeException firstFailure = null;
+
+        for (DownloadSession session : sessions.values()) {
+            try {
+                session.close();
+            } catch (RuntimeException failure) {
+                if (firstFailure == null) {
+                    firstFailure = failure;
+                } else if (failure != firstFailure) {
+                    firstFailure.addSuppressed(failure);
+                }
+            }
+        }
+
+        if (firstFailure != null) {
+            throw firstFailure;
+        }
+    }
+
     void register(DownloadSession session) {
         var previous = sessions.putIfAbsent(session.transferId(), session);
         if (previous != null) {
