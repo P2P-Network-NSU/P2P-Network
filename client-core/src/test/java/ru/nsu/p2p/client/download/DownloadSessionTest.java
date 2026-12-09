@@ -1,5 +1,6 @@
 package ru.nsu.p2p.client.download;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -11,11 +12,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import ru.nsu.p2p.client.file.ChunkAssembler;
+import ru.nsu.p2p.client.file.assembler.FileAssembler;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
@@ -24,6 +29,7 @@ import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
 import ru.nsu.p2p.common.transfer.TransferState;
+import ru.nsu.p2p.common.utils.HashUtils;
 
 class DownloadSessionTest {
 
@@ -145,5 +151,44 @@ class DownloadSessionTest {
         assertEquals(3L, received.verifiedBytes());
         assertEquals(downloading.revision() + 1, received.revision());
         assertEquals(TransferState.DOWNLOADING, received.state());
+    }
+
+    @Test
+    void closeReleasesFileAndPreservesVerifiedChunk(@TempDir Path root)
+        throws IOException {
+        Path temp = Files.createDirectory(root.resolve("temp"));
+        Path downloads = Files.createDirectory(root.resolve("downloads"));
+
+        byte[] first = new byte[ProtocolRules.CHUNK_SIZE_BYTES];
+        first[0] = 42;
+        byte[] tail = {10, 20, 30};
+
+        byte[] content = Arrays.copyOf(first, first.length + tail.length);
+        System.arraycopy(tail, 0, content, first.length, tail.length);
+
+        var manifest = new FileManifest(
+            HashUtils.computeSha256(content),
+            "book.bin",
+            content.length,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(HashUtils.computeSha256(first), HashUtils.computeSha256(tail)),
+            "application/octet-stream"
+        );
+
+        try (var session = new DownloadSession(
+            "transfer-1", manifest, new FileAssembler(manifest, temp, downloads)
+        )) {
+            session.acceptChunk(0, first);
+        } // Здесь вызывается DownloadSession.close().
+
+        try (var restored = FileAssembler.resume(manifest, temp, downloads)) {
+            assertTrue(restored.hasChunk(0));
+            assertFalse(restored.hasChunk(1));
+
+            restored.acceptChunk(1, tail);
+            Path saved = restored.finish();
+
+            assertArrayEquals(content, Files.readAllBytes(saved));
+        }
     }
 }

@@ -3,7 +3,7 @@ package ru.nsu.p2p.client.file;
 import java.io.IOException;
 import java.nio.file.Path;
 
-public interface ChunkAssembler {
+public interface ChunkAssembler extends AutoCloseable {
 
     boolean acceptChunk(int chunkIndex, byte[] data);
 
@@ -16,4 +16,11 @@ public interface ChunkAssembler {
     Path finish();
 
     void cancel();
+
+    /**
+     * Освобождает файловые ресурсы, сохраняя подтверждённые чанки
+     * для последующего открытия сборщика. Повторный вызов безопасен.
+     */
+    @Override
+    void close();
 }

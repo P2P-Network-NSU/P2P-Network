@@ -9,7 +9,7 @@ import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.common.transfer.TransferState;
 
-final class DownloadSession {
+final class DownloadSession implements AutoCloseable {
 
     private final ChunkAssembler assembler;
     private final String transferId;
@@ -32,6 +32,11 @@ final class DownloadSession {
         this.assembler = assembler;
         this.transferId = transferId;
         this.manifest = manifest;
+    }
+
+    @Override
+    public synchronized void close() {
+        assembler.close();
     }
 
     synchronized int nextChunkIndex() {
