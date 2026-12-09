@@ -385,11 +385,11 @@ class P2PClientCoreTest {
 
         core = new P2PClientCore(eventDispatcher, settings -> gateway,
             (address, provider) -> server);
-        core.start(settings).toCompletableFuture().join();
 
         var gatewayFailure = new IllegalStateException("Ошибка закрытия шлюза");
         doThrow(gatewayFailure).when(gateway).close();
 
+        core.start(settings).toCompletableFuture().join();
         var shutdown = core.shutdown().toCompletableFuture();
 
         verify(server).stop();
