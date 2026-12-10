@@ -96,13 +96,13 @@
     -fx-border-width: 1;
     -fx-padding: 0;
 
-    -fx-font-size: 16px;
-    -fx-fixed-cell-size: 44;
+    -fx-font-size: 15px;
+    -fx-fixed-cell-size: 40;
 }
 
 /* Общий фон шапки */
 .files-table .column-header-background {
-    -fx-background-color: #F5F6FA;
+    -fx-background-color: #EEF2FF;
     -fx-background-radius: 6 6 0 0;
 }
 
@@ -118,9 +118,9 @@
 /* Текст заголовков */
 .files-table .column-header .label {
     -fx-alignment: center-left;
-    -fx-padding: 0 20;
+    -fx-padding: 0 12;
     -fx-text-fill: #374151;
-    -fx-font-weight: normal;
+    -fx-font-weight: bold;
 }
 
 /* Убираем стандартное чередование цветов строк */
@@ -134,7 +134,7 @@
 .files-table .table-cell {
     -fx-background-color: transparent;
     -fx-alignment: center-left;
-    -fx-padding: 0 20;
+    -fx-padding: 0 12;
     -fx-text-fill: #111827;
     -fx-border-color: transparent #E7E9EF #E7E9EF transparent;
     -fx-border-width: 0 1 1 0;
@@ -246,4 +246,37 @@
 
 .peer-port {
     -fx-max-width: 200px;
+}
+
+
+
+
+
+
+
+
+
+
+
+/* Окно с разделом "Каталог" */
+.catalog-view {
+    -fx-background-color: white;
+    -fx-padding: 24;
+    -fx-spacing: 16;
+    -fx-alignment: top-left;
+}
+
+.catalog-view .button {
+    -fx-border-width: 2px;
+    -fx-border-color: #EBECF0;
+    -fx-border-radius: 6px;
+}
+
+.search-box {
+    -fx-spacing: 10;
+}
+
+.pagination .button {
+    -fx-min-width: 32px;
+    -fx-padding: 3px 7px;
 }

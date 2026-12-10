@@ -109,7 +109,7 @@ class P2PClientCoreTest {
                 .thenReturn(CompletableFuture.completedFuture(null));
 
         CatalogQuery query = new CatalogQuery("matrix", 0, 10);
-        CatalogPage expectedPage = new CatalogPage(List.of(), -1);
+        CatalogPage expectedPage = new CatalogPage(List.of(), -1, 0);
         when(gateway.search(query)).thenReturn(CompletableFuture.completedFuture(expectedPage));
 
         FileManifest expectedManifest = new FileManifest(

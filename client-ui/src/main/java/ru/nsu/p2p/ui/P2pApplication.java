@@ -138,7 +138,7 @@ public final class P2pApplication extends Application {
         BorderPane root = new BorderPane();
 
         // Окно с каталогом сети
-        Parent catalogNetworkView = new CatalogView(apis.catalog()).getView();
+        CatalogView catalogScreen = new CatalogView(apis.catalog());
 
         DownloadsView downloadsScreen = new DownloadsView(
                 apis.peerDownloads(), apis.transfers(), directories.downloads()
@@ -173,7 +173,7 @@ public final class P2pApplication extends Application {
         Parent leftMenuWithButtons = createLeftMenuWithButtons(
                 root,
                 myFilesView,
-                catalogNetworkView,
+                catalogScreen,
                 downloadsView,
                 streamView,
                 settingsView
@@ -331,7 +331,7 @@ public final class P2pApplication extends Application {
     private static Parent createLeftMenuWithButtons(
             BorderPane root,
             Parent myFilesView,
-            Parent catalogNetworkView,
+            CatalogView catalogScreen,
             Parent downloadsView,
             Parent streamView,
             Parent settingsView
@@ -359,7 +359,8 @@ public final class P2pApplication extends Application {
         // Функционал этих кнопок
         catalogNetworkButton.setOnAction(event -> {
             setActiveButton(catalogNetworkButton, menuButtons);
-            root.setCenter(catalogNetworkView);
+            root.setCenter(catalogScreen.getView());
+            catalogScreen.onOpen();
         });
 
         downloadsButton.setOnAction(event -> {

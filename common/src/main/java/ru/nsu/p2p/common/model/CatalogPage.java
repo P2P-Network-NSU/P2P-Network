@@ -11,8 +11,8 @@ import java.util.List;
  *                   больше нет), значит достигнут конец каталога.
  */
 public record CatalogPage(
-    List<CatalogEntry> entries,
-    long nextOffset
+        List<CatalogEntry> entries,
+        long nextOffset,
+        long totalCount
 ) {
-
 }

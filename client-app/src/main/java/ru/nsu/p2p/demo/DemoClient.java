@@ -58,7 +58,50 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
         "demo-guide", "Инструкция", "Пример текстового файла", "guide.txt",
         32_768, "text/plain", 1
     );
-    private static final List<CatalogEntry> CATALOG = List.of(NOTES, GUIDE);
+    private static final List<CatalogEntry> CATALOG = List.of(
+            NOTES,
+            GUIDE,
+            new CatalogEntry(
+                    "demo-quic", "Шпаргалка по QUIC", "Потоки, TLS и восстановление потерь",
+                    "quic-cheatsheet.pdf", 286_720, "application/pdf", 1
+            ),
+            new CatalogEntry(
+                    "demo-unix", "Каналы и фильтры UNIX", "Примеры для практикума по ОС",
+                    "unix-pipes.pdf", 412_672, "application/pdf", 1
+            ),
+            new CatalogEntry(
+                    "demo-slides", "Слайды к защите", "Архитектура и сценарии P2P Network",
+                    "p2p-slides.pdf", 936_960, "application/pdf", 1
+            ),
+            new CatalogEntry(
+                    "demo-topology", "Схема сети", "Трекер и прямые соединения между пирами",
+                    "network-topology.png", 217_088, "image/png", 1
+            ),
+            new CatalogEntry(
+                    "demo-layout", "Макет каталога", "Поиск, таблица файлов и панель описания",
+                    "catalog-layout.png", 819_200, "image/png", 1
+            ),
+            new CatalogEntry(
+                    "demo-icons", "Иконки интерфейса", "Набор SVG для меню и кнопок",
+                    "ui-icons.zip", 103_424, "application/zip", 1
+            ),
+            new CatalogEntry(
+                    "demo-javafx", "Примеры JavaFX", "Таблицы, формы и обработчики событий",
+                    "javafx-examples.zip", 443_392, "application/zip", 1
+            ),
+            new CatalogEntry(
+                    "demo-schedule", "Расписание сессии", "Даты экзаменов и аудитории",
+                    "exam-schedule.csv", 12_288, "text/csv", 1
+            ),
+            new CatalogEntry(
+                    "demo-config", "Настройки клиента", "Пример конфигурации для локальной сети",
+                    "client-settings.json", 2_048, "application/json", 1
+            ),
+            new CatalogEntry(
+                    "demo-testing", "Чеклист демо", "Поиск, пустая выдача и ошибка запроса",
+                    "demo-checklist.txt", 6_144, "text/plain", 1
+            )
+    );
     private static final String INITIAL_TRANSFER_ID = "demo-transfer";
     private static final String INITIAL_SHARE_ID = "demo-share";
     private static final long TRANSFER_STEP_MILLIS = 2_000;
@@ -154,7 +197,11 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
                 .toList();
             int from = (int) Math.min(query.offset(), found.size());
             int to = (int) Math.min((long) from + query.limit(), found.size());
-            return new CatalogPage(List.copyOf(found.subList(from, to)), to < found.size() ? to : 0);
+            return new CatalogPage(
+                    List.copyOf(found.subList(from, to)),
+                    to < found.size() ? to : 0,
+                    found.size()
+            );
         });
     }
 

@@ -83,6 +83,7 @@ message CatalogQueryDto {
 message CatalogResponseDto {
   repeated CatalogEntryDto entries = 1;
   int64 next_offset = 2;
+  int64 total_count = 3;
 }
 
 // GET /tracker/peers?fileId={id}

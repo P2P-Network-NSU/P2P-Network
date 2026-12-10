@@ -61,8 +61,8 @@ class InMemoryCatalogRepositoryTest {
         CatalogQuery queryDesc = new CatalogQuery("te", 0, 2);
 
         repository.save(manifest, "coolFile666", "test234");
-        List<CatalogRepository.FileRecord> files1 = repository.search(queryTitle);
-        List<CatalogRepository.FileRecord> files2 = repository.search(queryDesc);
+        List<CatalogRepository.FileRecord> files1 = repository.search(queryTitle).entries();
+        List<CatalogRepository.FileRecord> files2 = repository.search(queryDesc).entries();
 
         assertEquals(1, files1.size());
         assertEquals(1, files2.size());
@@ -81,7 +81,7 @@ class InMemoryCatalogRepositoryTest {
         CatalogQuery query = new CatalogQuery("fool", 0, 2);
 
         repository.save(manifest, "coolFile666", "test234");
-        List<CatalogRepository.FileRecord> files = repository.search(query);
+        List<CatalogRepository.FileRecord> files = repository.search(query).entries();
 
         assertTrue(files.isEmpty());
     }
@@ -118,8 +118,10 @@ class InMemoryCatalogRepositoryTest {
         repository.save(manifest2, "test2", "2");
         repository.save(manifest3, "test3", "3");
 
-        List<CatalogRepository.FileRecord> files = repository.search(query);
+        var result = repository.search(query);
+        var files = result.entries();
 
+        assertEquals(3L, result.totalCount());
         assertEquals(1, files.size());
         assertEquals(manifest2, files.get(0).manifest());
     }
@@ -156,7 +158,7 @@ class InMemoryCatalogRepositoryTest {
         repository.save(manifest2, "test2", "2");
         repository.save(manifest3, "test3", "3");
 
-        List<CatalogRepository.FileRecord> files = repository.search(query);
+        List<CatalogRepository.FileRecord> files = repository.search(query).entries();
 
         assertEquals(3, files.size());
         assertEquals(manifest1, files.get(0).manifest());

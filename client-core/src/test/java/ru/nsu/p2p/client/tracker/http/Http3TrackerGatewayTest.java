@@ -168,6 +168,7 @@ class Http3TrackerGatewayTest {
                 .setAvailablePeerCount(3)
                 .build())
             .setNextOffset(10L)
+            .setTotalCount(11L)
             .build();
 
         AtomicReference<HttpRequest> captured = stubResponse(200, responseDto.toByteArray());
@@ -189,6 +190,7 @@ class Http3TrackerGatewayTest {
         assertEquals("Matrix", sentDto.getText());
         assertEquals(0L, sentDto.getOffset());
         assertEquals(10, sentDto.getLimit());
+        assertEquals(11L, page.totalCount());
     }
 
     @Test

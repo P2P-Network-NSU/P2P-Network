@@ -25,7 +25,10 @@ public interface CatalogRepository {
      * @param query поисковой запрос (DTO) из каммона
      * @return Список найденных записей.
      */
-    List<FileRecord> search(CatalogQuery query);
+    SearchResult search(CatalogQuery query);
+
+    record SearchResult(List<FileRecord> entries, long totalCount) {
+    }
 
     /**
      * Внутренняя сущность репозитория. Объединяет манифест и пользовательские метаданные. (В
