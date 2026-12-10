@@ -1,5 +1,6 @@
 package ru.nsu.p2p.ui.catalog;
 
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.ReadOnlyLongWrapper;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.beans.property.ReadOnlyStringWrapper;
@@ -62,12 +63,35 @@ public class CatalogView {
         search.getStyleClass().add("search-box");
         HBox.setHgrow(inputField, Priority.ALWAYS);
 
-        VBox view = new VBox(
-                title,
-                search,
-                status,
-                catalogTable
-        );
+        Label fileTitle = new Label("Выберите файл в таблице");
+        fileTitle.getStyleClass().add("status-label");
+        fileTitle.visibleProperty().bind(Bindings.isNotEmpty(catalogTable.getItems()));
+        fileTitle.managedProperty().bind(fileTitle.visibleProperty());
+
+        Label fileDescription = new Label();
+        fileDescription.setWrapText(true);
+        fileDescription.managedProperty().bind(fileDescription.textProperty().isNotEmpty());
+
+        catalogTable.getSelectionModel().selectedItemProperty().addListener((obs, oldFile, file) -> {
+            if (file == null) {
+                fileTitle.setText("Выберите файл в таблице");
+                fileDescription.setText("");
+                return;
+            }
+
+            String titleText = file.title();
+            fileTitle.setText(titleText == null || titleText.isBlank() ? file.originalName() : titleText);
+
+            String description = file.description();
+            fileDescription.setText(description == null || description.isBlank()
+                    ? "Описание не указано"
+                    : description);
+        });
+
+        VBox details = new VBox(status, fileTitle, fileDescription);
+        details.getStyleClass().add("status-bar");
+
+        VBox view = new VBox(title, search, catalogTable, new Separator(), details);
         view.setPadding(new Insets(24));
         view.getStyleClass().add("catalog-view");
 
@@ -91,6 +115,8 @@ public class CatalogView {
                         new CatalogQuery(inputField.getText().strip(), offset, LIMIT_PAGE)
                 ),
                 (page, error) -> {
+                    long totalPages = Math.ceilDiv(page.totalCount(), LIMIT_PAGE);
+
                     searchButton.setDisable(false);
                     if (error != null) {
                         status.setText("Ошибка каталога. " + ApiResponses.message(error));

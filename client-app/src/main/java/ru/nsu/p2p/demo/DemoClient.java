@@ -197,7 +197,11 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
                 .toList();
             int from = (int) Math.min(query.offset(), found.size());
             int to = (int) Math.min((long) from + query.limit(), found.size());
-            return new CatalogPage(List.copyOf(found.subList(from, to)), to < found.size() ? to : 0);
+            return new CatalogPage(
+                    List.copyOf(found.subList(from, to)),
+                    to < found.size() ? to : 0,
+                    found.size()
+            );
         });
     }
 

@@ -103,16 +103,18 @@ public final class TrackerMapper {
     // --- CatalogPage (мапится на CatalogResponseDto) ---
     public static CatalogPage toDomain(CatalogResponseDto dto) {
         return new CatalogPage(
-            dto.getEntriesList().stream().map(TrackerMapper::toDomain).toList(),
-            dto.getNextOffset()
+                dto.getEntriesList().stream().map(TrackerMapper::toDomain).toList(),
+                dto.getNextOffset(),
+                dto.getTotalCount()
         );
     }
 
     public static CatalogResponseDto toDto(CatalogPage domain) {
         return CatalogResponseDto.newBuilder()
-            .addAllEntries(domain.entries().stream().map(TrackerMapper::toDto).toList())
-            .setNextOffset(domain.nextOffset())
-            .build();
+                .addAllEntries(domain.entries().stream().map(TrackerMapper::toDto).toList())
+                .setNextOffset(domain.nextOffset())
+                .setTotalCount(domain.totalCount())
+                .build();
     }
 
     // --- PeerList (мапится на PeerListResponseDto) ---

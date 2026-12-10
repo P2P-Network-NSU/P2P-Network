@@ -357,12 +357,10 @@ public final class P2pApplication extends Application {
         setActiveButton(myFilesButton, menuButtons);
 
         // Функционал этих кнопок
-        root.setCenter(catalogScreen.getView());
-        catalogScreen.onOpen();
-
         catalogNetworkButton.setOnAction(event -> {
             setActiveButton(catalogNetworkButton, menuButtons);
             root.setCenter(catalogScreen.getView());
+            catalogScreen.onOpen();
         });
 
         downloadsButton.setOnAction(event -> {
