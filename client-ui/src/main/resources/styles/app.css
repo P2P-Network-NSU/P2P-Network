@@ -275,3 +275,8 @@
 .search-box {
     -fx-spacing: 10;
 }
+
+.pagination .button {
+    -fx-min-width: 32px;
+    -fx-padding: 3px 7px;
+}

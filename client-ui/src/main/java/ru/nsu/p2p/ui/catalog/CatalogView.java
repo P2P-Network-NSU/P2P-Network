@@ -22,7 +22,7 @@ public class CatalogView {
 
     private final Parent root;
 
-    private static final int LIMIT_PAGE = 20;
+    private static final int LIMIT_PAGE = 1;
 
     private static final int ID_COLUMN_WIDTH = 100;
     private static final int NAME_COLUMN_WIDTH = 100;
@@ -38,6 +38,10 @@ public class CatalogView {
     private final Button searchButton;
 
     private final Label status;
+    private final HBox pagination = new HBox(6);
+    private String activeQuery = "";
+    private long currentPage = 1;
+    private long totalPages;
 
     public CatalogView(CatalogApi catalogApi) {
         this.catalogApi = catalogApi;
@@ -55,7 +59,13 @@ public class CatalogView {
         catalogTable = new TableView<>();
         VBox.setVgrow(catalogTable, Priority.ALWAYS);
 
-        searchButton.setOnAction(event -> loadCatalog(0));
+        searchButton.setOnAction(event -> loadCatalog(inputField.getText().strip(), 1));
+
+        pagination.setVisible(false);
+        pagination.managedProperty().bind(pagination.visibleProperty());
+        pagination.disableProperty().bind(searchButton.disableProperty());
+        pagination.getStyleClass().add("pagination");
+
         inputField.setOnAction(event -> searchButton.fire());
         configureTable();
 
@@ -91,7 +101,7 @@ public class CatalogView {
         VBox details = new VBox(status, fileTitle, fileDescription);
         details.getStyleClass().add("status-bar");
 
-        VBox view = new VBox(title, search, catalogTable, new Separator(), details);
+        VBox view = new VBox(title, search, catalogTable, pagination, new Separator(), details);
         view.setPadding(new Insets(24));
         view.getStyleClass().add("catalog-view");
 
@@ -106,27 +116,38 @@ public class CatalogView {
         searchButton.fire();
     }
 
-    private void loadCatalog(long offset) {
+    private void loadCatalog(String queryText, long pageNumber) {
+        long offset = (pageNumber - 1) * LIMIT_PAGE;
         searchButton.setDisable(true);
         status.setText("Загрузка каталога…");
 
         ApiResponses.request(
-                () -> catalogApi.search(
-                        new CatalogQuery(inputField.getText().strip(), offset, LIMIT_PAGE)
-                ),
+                () -> catalogApi.search(new CatalogQuery(queryText, offset, LIMIT_PAGE)),
                 (page, error) -> {
-                    long totalPages = Math.ceilDiv(page.totalCount(), LIMIT_PAGE);
-
                     searchButton.setDisable(false);
+
                     if (error != null) {
                         status.setText("Ошибка каталога. " + ApiResponses.message(error));
                         return;
                     }
 
+                    long pageCount = Math.ceilDiv(page.totalCount(), LIMIT_PAGE);
+                    if (pageCount > 0 && pageNumber > pageCount) {
+                        loadCatalog(queryText, pageCount);
+                        return;
+                    }
+
+                    activeQuery = queryText;
+                    currentPage = pageCount == 0 ? 1 : pageNumber;
+                    totalPages = pageCount;
+
                     catalogTable.getItems().setAll(page.entries());
-                    status.setText(page.entries().isEmpty()
-                            ? "Каталог пуст"
-                            : "Файлов: " + page.entries().size());
+                    catalogTable.getSelectionModel().clearSelection();
+                    status.setText(page.totalCount() == 0
+                            ? (queryText.isEmpty() ? "Каталог пуст" : "Ничего не найдено")
+                            : "Файлов: " + page.totalCount());
+
+                    updatePagination();
                 }
         );
     }
@@ -194,5 +215,41 @@ public class CatalogView {
         catalogTable.getColumns().add(formatColumn);
         catalogTable.getColumns().add(sizeColumn);
         catalogTable.getColumns().add(peersColumn);
+    }
+
+    private void updatePagination() {
+        pagination.getChildren().clear();
+        pagination.setVisible(totalPages > 1);
+        if (totalPages <= 1) {
+            return;
+        }
+
+        long first = Math.max(1, Math.min(currentPage - 1, totalPages - 2));
+        long last = Math.min(totalPages, first + 2);
+
+        if (first > 1) {
+            addPageButton("...", 1);
+        }
+        if (currentPage > 1) {
+            addPageButton("‹", currentPage - 1);
+        }
+
+        for (long number = first; number <= last; number++) {
+            addPageButton(Long.toString(number), number);
+        }
+
+        if (currentPage < totalPages) {
+            addPageButton("›", currentPage + 1);
+        }
+        if (last < totalPages) {
+            addPageButton("...", totalPages);
+        }
+    }
+
+    private void addPageButton(String text, long pageNumber) {
+        Button button = new Button(text);
+        button.setDisable(pageNumber == currentPage);
+        button.setOnAction(event -> loadCatalog(activeQuery, pageNumber));
+        pagination.getChildren().add(button);
     }
 }
