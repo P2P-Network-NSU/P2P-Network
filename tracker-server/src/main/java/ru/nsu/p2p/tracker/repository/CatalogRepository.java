@@ -20,13 +20,22 @@ public interface CatalogRepository {
     Optional<FileManifest> getManifest(String fileId);
 
     /**
-     * Выполняет поиск файлов по названию или описанию с поддержкой пагинации.
+     * Выполняет поиск файлов по названию, описанию или исходному
+     * имени файла с поддержкой пагинации.
      *
-     * @param query поисковой запрос (DTO) из каммона
-     * @return Список найденных записей.
+     * @param query параметры поиска
+     * @return результат поиска с учётом заданного смещения
+     *         и ограничения количества записей
      */
     SearchResult search(CatalogQuery query);
 
+    /**
+     * Результат поиска файлов в каталоге.
+     *
+     * @param entries записи текущей страницы
+     * @param totalCount общее количество совпадений
+     *                   до применения offset и limit
+     */
     record SearchResult(List<FileRecord> entries, long totalCount) {
     }
 

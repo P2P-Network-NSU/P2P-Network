@@ -4,6 +4,10 @@ import javafx.scene.Parent;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 
+/**
+ * Экран потокового воспроизведения файлов.
+ * Содержит временную заглушку раздела.
+ */
 public class StreamView {
 
     private final Parent root;

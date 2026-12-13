@@ -4,7 +4,6 @@ import javafx.beans.binding.Bindings;
 import javafx.beans.property.ReadOnlyLongWrapper;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.beans.property.ReadOnlyStringWrapper;
-import javafx.geometry.Insets;
 import javafx.scene.Parent;
 import javafx.scene.control.*;
 import javafx.scene.layout.HBox;
@@ -16,20 +15,36 @@ import ru.nsu.p2p.common.model.CatalogQuery;
 import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.ui.api.ApiResponses;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
+/**
+ * Экран сетевого каталога файлов.
+ * Обеспечивает поиск, постраничную навигацию и получение
+ * сведений о выбранном файле и доступных источниках.
+ */
 public class CatalogView {
 
     private final Parent root;
 
     private static final int LIMIT_PAGE = 20;
+    private static final int VISIBLE_PAGE_COUNT = 5;
 
+    // Основная таблица каталога
     private static final int ID_COLUMN_WIDTH = 100;
     private static final int NAME_COLUMN_WIDTH = 100;
     private static final int FORMAT_COLUMN_WIDTH = 100;
     private static final int SIZE_COLUMN_WIDTH = 30;
     private static final int PEERS_COLUMN_WIDTH = 30;
+
+    // Таблица источников
+    private static final int PEERS_TABLE_WIDTH = 300;
+    private static final int PEERS_TABLE_MIN_WIDTH = 240;
+    private static final int PEERS_TABLE_HEIGHT = 160;
+    private static final int HOST_COLUMN_WIDTH = 210;
+    private static final int PORT_COLUMN_WIDTH = 90;
 
     private final CatalogApi catalogApi;
 
@@ -39,7 +54,7 @@ public class CatalogView {
     private final Button searchButton;
 
     private final Label status;
-    private final HBox pagination = new HBox(6);
+    private final HBox pagination = new HBox();
     private String activeQuery = "";
     private long currentPage = 1;
     private long totalPages;
@@ -53,6 +68,11 @@ public class CatalogView {
 
     private long selectionVersion;
 
+    /**
+     * Создаёт экран каталога с указанным API.
+     *
+     * @param catalogApi интерфейс взаимодействия с каталогом
+     */
     public CatalogView(CatalogApi catalogApi) {
         this.catalogApi = catalogApi;
 
@@ -60,111 +80,70 @@ public class CatalogView {
         title.getStyleClass().add("screen-title");
 
         inputField = new TextField();
-        inputField.setPromptText("Имя файла");
-
         searchButton = new Button("Найти");
-        searchButton.setGraphic(createIcon("/icons/search.svg"));
-
-        status = new Label("Нажмите «Найти», чтобы открыть каталог");
+        status = new Label();
         catalogTable = new TableView<>();
-        VBox.setVgrow(catalogTable, Priority.ALWAYS);
 
-        searchButton.setOnAction(event -> loadCatalog(inputField.getText().strip(), 1));
-
-        pagination.setVisible(false);
-        pagination.managedProperty().bind(pagination.visibleProperty());
-        pagination.disableProperty().bind(searchButton.disableProperty());
-        pagination.getStyleClass().add("pagination");
-
-        inputField.setOnAction(event -> searchButton.fire());
         configureTable();
+        configurePagination();
 
-        HBox search = new HBox(inputField, searchButton);
-        search.getStyleClass().add("search-box");
-        HBox.setHgrow(inputField, Priority.ALWAYS);
-
-        configurePeersTable();
-
-        fileTitle.getStyleClass().add("status-label");
-
-        fileDescription.setWrapText(true);
-        fileDescription.managedProperty().bind(
-                fileDescription.textProperty().isNotEmpty()
+        VBox view = new VBox(
+                title,
+                createSearchBox(),
+                catalogTable,
+                pagination,
+                new Separator(),
+                createFileDetails()
         );
 
-        fileInfo.managedProperty().bind(
-                fileInfo.textProperty().isNotEmpty()
-        );
-
-        VBox fileDetails = new VBox(6, fileTitle, fileDescription, fileInfo);
-        fileDetails.setMinWidth(0);
-        HBox.setHgrow(fileDetails, Priority.ALWAYS);
-
-        HBox card = new HBox(24, fileDetails, peersTable);
-        card.visibleProperty().bind(Bindings.isNotEmpty(catalogTable.getItems()));
-        card.managedProperty().bind(card.visibleProperty());
-
-        VBox details = new VBox(status, card);
-        details.getStyleClass().add("status-bar");
-
-        catalogTable.getSelectionModel()
-                .selectedItemProperty()
-                .addListener((obs, oldFile, file) -> showFileDetails(file));
-
-        VBox view = new VBox(title, search, catalogTable, pagination, new Separator(), details);
-        view.setPadding(new Insets(24));
         view.getStyleClass().add("catalog-view");
 
         this.root = view;
     }
 
+    /**
+     * Возвращает корневой элемент экрана каталога.
+     *
+     * @return корневой элемент интерфейса
+     */
     public Parent getView() {
         return root;
     }
 
+    /**
+     * Обновляет содержимое каталога при открытии раздела.
+     */
     public void onOpen() {
         searchButton.fire();
     }
 
+    /**
+     * Возвращает идентификатор выбранного файла.
+     *
+     * @return идентификатор файла или null,
+     *         если ни одна запись не выбрана
+     */
     public String getSelectedFileId() {
         CatalogEntry file = catalogTable.getSelectionModel().getSelectedItem();
         return file == null ? null : file.fileId();
     }
 
-    private void loadCatalog(String queryText, long pageNumber) {
-        long offset = (pageNumber - 1) * LIMIT_PAGE;
-        searchButton.setDisable(true);
-        status.setText("Загрузка каталога…");
 
-        ApiResponses.request(
-                () -> catalogApi.search(new CatalogQuery(queryText, offset, LIMIT_PAGE)),
-                (page, error) -> {
-                    searchButton.setDisable(false);
+    private HBox createSearchBox() {
+        inputField.setPromptText("Имя файла");
 
-                    if (error != null) {
-                        status.setText("Ошибка каталога. " + ApiResponses.message(error));
-                        return;
-                    }
-
-                    long pageCount = Math.ceilDiv(page.totalCount(), LIMIT_PAGE);
-                    if (pageCount > 0 && pageNumber > pageCount) {
-                        loadCatalog(queryText, pageCount);
-                        return;
-                    }
-
-                    activeQuery = queryText;
-                    currentPage = pageCount == 0 ? 1 : pageNumber;
-                    totalPages = pageCount;
-
-                    catalogTable.getItems().setAll(page.entries());
-                    catalogTable.getSelectionModel().clearSelection();
-                    status.setText(page.totalCount() == 0
-                            ? (queryText.isEmpty() ? "Каталог пуст" : "Ничего не найдено")
-                            : "Файлов по запросу: " + page.totalCount());
-
-                    updatePagination();
-                }
+        searchButton.setGraphic(createIcon("/icons/search.svg"));
+        searchButton.setOnAction(event ->
+                loadCatalog(inputField.getText().strip(), 1)
         );
+
+        inputField.setOnAction(event -> searchButton.fire());
+
+        HBox search = new HBox(inputField, searchButton);
+        search.getStyleClass().add("search-box");
+        HBox.setHgrow(inputField, Priority.ALWAYS);
+
+        return search;
     }
 
     private void configureTable() {
@@ -173,6 +152,10 @@ public class CatalogView {
         catalogTable.setColumnResizePolicy(
                 TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS
         );
+
+        catalogTable.getSelectionModel()
+                .selectedItemProperty()
+                .addListener((obs, oldFile, file) -> showFileDetails(file));
 
         TableColumn<CatalogEntry, String> fileIdColumn = new TableColumn<>("Идентификатор");
         TableColumn<CatalogEntry, String> nameColumn = new TableColumn<>("Название");
@@ -230,42 +213,19 @@ public class CatalogView {
         catalogTable.getColumns().add(formatColumn);
         catalogTable.getColumns().add(sizeColumn);
         catalogTable.getColumns().add(peersColumn);
+
+        VBox.setVgrow(catalogTable, Priority.ALWAYS);
+        configureContextMenu();
+        configureTooltipColumn(fileIdColumn);
+        configureTooltipColumn(nameColumn);
+        configureTooltipColumn(formatColumn);
     }
 
-    private void updatePagination() {
-        pagination.getChildren().clear();
-        pagination.setVisible(totalPages > 1);
-        if (totalPages <= 1) {
-            return;
-        }
-
-        long first = Math.max(1, Math.min(currentPage - 1, totalPages - 2));
-        long last = Math.min(totalPages, first + 2);
-
-        if (first > 1) {
-            addPageButton("...", 1);
-        }
-        if (currentPage > 1) {
-            addPageButton("‹", currentPage - 1);
-        }
-
-        for (long number = first; number <= last; number++) {
-            addPageButton(Long.toString(number), number);
-        }
-
-        if (currentPage < totalPages) {
-            addPageButton("›", currentPage + 1);
-        }
-        if (last < totalPages) {
-            addPageButton("...", totalPages);
-        }
-    }
-
-    private void addPageButton(String text, long pageNumber) {
-        Button button = new Button(text);
-        button.setDisable(pageNumber == currentPage);
-        button.setOnAction(event -> loadCatalog(activeQuery, pageNumber));
-        pagination.getChildren().add(button);
+    private void configurePagination() {
+        pagination.setVisible(false);
+        pagination.managedProperty().bind(pagination.visibleProperty());
+        pagination.disableProperty().bind(searchButton.disableProperty());
+        pagination.getStyleClass().add("pagination");
     }
 
     private void configurePeersTable() {
@@ -274,10 +234,10 @@ public class CatalogView {
                 TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS
         );
 
-        peersTable.setPrefWidth(300);
-        peersTable.setMinWidth(240);
-        peersTable.setPrefHeight(160);
-        peersTable.setMaxHeight(160);
+        peersTable.setPrefWidth(PEERS_TABLE_WIDTH);
+        peersTable.setMinWidth(PEERS_TABLE_MIN_WIDTH);
+        peersTable.setPrefHeight(PEERS_TABLE_HEIGHT);
+        peersTable.setMaxHeight(PEERS_TABLE_HEIGHT);
 
         peersTable.setPlaceholder(peersStatus);
 
@@ -305,14 +265,127 @@ public class CatalogView {
                 )
         );
 
-        hostColumn.setPrefWidth(210);
-        portColumn.setPrefWidth(90);
+        hostColumn.setPrefWidth(HOST_COLUMN_WIDTH);
+        portColumn.setPrefWidth(PORT_COLUMN_WIDTH);
 
         portColumn.setStyle("-fx-alignment: center-right;");
 
         peersTable.getColumns().add(hostColumn);
         peersTable.getColumns().add(portColumn);
     }
+
+    private VBox createFileDetails() {
+        configurePeersTable();
+
+        fileTitle.getStyleClass().add("status-label");
+
+        fileDescription.setWrapText(true);
+        fileDescription.managedProperty().bind(
+                fileDescription.textProperty().isNotEmpty()
+        );
+
+        fileInfo.managedProperty().bind(
+                fileInfo.textProperty().isNotEmpty()
+        );
+
+        VBox fileDetails = new VBox(fileTitle, fileDescription, fileInfo);
+        fileDetails.getStyleClass().add("catalog-file-details");
+        fileDetails.setMinWidth(0);
+        HBox.setHgrow(fileDetails, Priority.ALWAYS);
+
+        HBox card = new HBox(fileDetails, peersTable);
+        card.getStyleClass().add("catalog-file-card");
+        card.visibleProperty().bind(
+                Bindings.isNotEmpty(catalogTable.getItems())
+        );
+        card.managedProperty().bind(card.visibleProperty());
+
+        VBox details = new VBox(status, card);
+        details.getStyleClass().add("status-bar");
+
+        return details;
+    }
+
+
+    private void loadCatalog(String queryText, long pageNumber) {
+        long offset = (pageNumber - 1) * LIMIT_PAGE;
+        searchButton.setDisable(true);
+        status.setText("Загрузка каталога…");
+
+        ApiResponses.request(
+                () -> catalogApi.search(new CatalogQuery(queryText, offset, LIMIT_PAGE)),
+                (page, error) -> {
+                    searchButton.setDisable(false);
+
+                    if (error != null) {
+                        status.setText("Ошибка каталога. " + ApiResponses.message(error));
+                        return;
+                    }
+
+                    long pageCount = Math.ceilDiv(page.totalCount(), LIMIT_PAGE);
+                    if (pageCount > 0 && pageNumber > pageCount) {
+                        loadCatalog(queryText, pageCount);
+                        return;
+                    }
+
+                    activeQuery = queryText;
+                    currentPage = pageCount == 0 ? 1 : pageNumber;
+                    totalPages = pageCount;
+
+                    catalogTable.getItems().setAll(page.entries());
+                    catalogTable.getSelectionModel().clearSelection();
+                    status.setText(page.totalCount() == 0
+                            ? (queryText.isEmpty() ? "Каталог пуст" : "Ничего не найдено")
+                            : "Файлов по запросу: " + page.totalCount());
+
+                    updatePagination();
+                }
+        );
+    }
+
+    private void updatePagination() {
+        pagination.getChildren().clear();
+        pagination.setVisible(totalPages > 1);
+        if (totalPages <= 1) {
+            return;
+        }
+
+        long first = Math.max(1, Math.min(
+                currentPage - VISIBLE_PAGE_COUNT / 2,
+                totalPages - VISIBLE_PAGE_COUNT + 1
+        ));
+
+        long last = Math.min(
+                totalPages,
+                first + VISIBLE_PAGE_COUNT - 1
+        );
+
+        if (first > 1) {
+            addPageButton("...", 1);
+        }
+        if (currentPage > 1) {
+            addPageButton("‹", currentPage - 1);
+        }
+
+        for (long number = first; number <= last; number++) {
+            addPageButton(Long.toString(number), number);
+        }
+
+        if (currentPage < totalPages) {
+            addPageButton("›", currentPage + 1);
+        }
+        if (last < totalPages) {
+            addPageButton("...", totalPages);
+        }
+    }
+
+    private void addPageButton(String text, long pageNumber) {
+        Button button = new Button(text);
+        button.setDisable(pageNumber == currentPage);
+        button.setOnAction(event -> loadCatalog(activeQuery, pageNumber));
+        pagination.getChildren().add(button);
+    }
+
 
     private void showFileDetails(CatalogEntry file) {
         long version = ++selectionVersion;
@@ -388,5 +461,71 @@ public class CatalogView {
                     peersStatus.setText("Нет доступных источников");
                 }
         );
+    }
+
+
+    private void copyToClipboard(String text) {
+        ClipboardContent content = new ClipboardContent();
+        content.putString(text);
+
+        Clipboard.getSystemClipboard().setContent(content);
+    }
+
+    private void configureContextMenu() {
+        catalogTable.setRowFactory(table -> {
+            TableRow<CatalogEntry> row = new TableRow<>();
+
+            MenuItem copyId = new MenuItem("Скопировать идентификатор");
+            MenuItem copyName = new MenuItem("Скопировать имя файла");
+
+            copyId.setOnAction(event -> {
+                CatalogEntry file = row.getItem();
+
+                if (file != null) {
+                    copyToClipboard(file.fileId());
+                }
+            });
+
+            copyName.setOnAction(event -> {
+                CatalogEntry file = row.getItem();
+
+                if (file != null) {
+                    copyToClipboard(file.originalName());
+                }
+            });
+
+            ContextMenu menu = new ContextMenu(copyId, copyName);
+
+            row.contextMenuProperty().bind(
+                    Bindings.when(row.emptyProperty())
+                            .then((ContextMenu) null)
+                            .otherwise(menu)
+            );
+
+            return row;
+        });
+    }
+
+    private void configureTooltipColumn(
+            TableColumn<CatalogEntry, String> column
+    ) {
+        column.setCellFactory(col -> new TableCell<>() {
+            private final Tooltip tooltip = new Tooltip();
+
+            @Override
+            protected void updateItem(String value, boolean empty) {
+                super.updateItem(value, empty);
+
+                if (empty || value == null || value.isBlank()) {
+                    setText(null);
+                    setTooltip(null);
+                    return;
+                }
+
+                setText(value);
+                tooltip.setText(value);
+                setTooltip(tooltip);
+            }
+        });
     }
 }

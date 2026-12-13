@@ -21,6 +21,11 @@ import java.util.regex.Pattern;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
+/**
+ * Экран загрузки файлов.
+ * Поддерживает прямое скачивание файла по имени и адресу пира,
+ * а также отображение состояния передачи из сетевого каталога.
+ */
 public class DownloadsView {
 
     private final Parent root;
@@ -43,6 +48,14 @@ public class DownloadsView {
     private final Label transferStatus = new Label("Получение списка загрузок…");
     private TransferSnapshot latestTransfer;
 
+    /**
+     * Создаёт экран загрузок и настраивает элементы
+     * управления скачиванием файлов.
+     *
+     * @param downloadApi интерфейс прямого скачивания файлов у пиров
+     * @param transferApi интерфейс управления передачами
+     * @param downloadDirectory директория сохранения загруженных файлов
+     */
     public DownloadsView(PeerDownloadApi downloadApi, TransferApi transferApi, Path downloadDirectory) {
         this.downloadApi = downloadApi;
         this.transferApi = transferApi;
@@ -99,10 +112,19 @@ public class DownloadsView {
         this.root = view;
     }
 
+    /**
+     * Возвращает корневой элемент экрана загрузок.
+     *
+     * @return корневой элемент интерфейса
+     */
     public Parent getView() {
         return root;
     }
 
+    /**
+     * Асинхронно запрашивает список передач у клиентского ядра
+     * и отображает состояние первой доступной передачи.
+     */
     public void refreshTransfers() {
         ApiResponses.request(transferApi::list, (transfers, error) -> {
             if (error != null) {
@@ -115,6 +137,13 @@ public class DownloadsView {
         });
     }
 
+    /**
+     * Обновляет сведения о передаче и рассчитывает процент загрузки
+     * по количеству проверенных байтов.
+     * Игнорирует устаревшие снимки той же передачи.
+     *
+     * @param transfer снимок состояния передачи
+     */
     public void showTransfer(TransferSnapshot transfer) {
         if (latestTransfer != null && latestTransfer.transferId().equals(transfer.transferId())
                 && latestTransfer.revision() > transfer.revision()) {
@@ -127,6 +156,10 @@ public class DownloadsView {
         transferStatus.setText(transfer.fileName() + " · " + transfer.state() + " · " + progress + "%");
     }
 
+    /**
+     * Проверяет введённое имя файла, адрес и порт пира,
+     * после чего запускает асинхронное скачивание файла.
+     */
     private void startDownload() {
         String file = nameFile.getText().trim();
         String ip = peerIp.getText().trim();
@@ -161,6 +194,13 @@ public class DownloadsView {
         ApiResponses.request(() -> downloadApi.download(peer, file, downloadDirectory), this::finishDownload);
     }
 
+    /**
+     * Восстанавливает доступность элементов управления
+     * и отображает результат скачивания.
+     *
+     * @param savedPath путь к сохранённому файлу при успешной загрузке
+     * @param error причина ошибки или {@code null} при успешной загрузке
+     */
     private void finishDownload(Path savedPath, Throwable error) {
         downloading.set(false);
 

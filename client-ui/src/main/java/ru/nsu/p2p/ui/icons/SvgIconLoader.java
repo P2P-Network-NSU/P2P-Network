@@ -15,6 +15,10 @@ import javafx.scene.transform.Scale;
 import org.w3c.dom.Element;
 import org.xml.sax.SAXException;
 
+/**
+ * Загружает SVG-иконки из ресурсов приложения
+ * и преобразует их в графические элементы JavaFX.
+ */
 public final class SvgIconLoader {
     private static final double ICON_SIZE = 20;
     private static final double SVG_SIZE = 512;
@@ -23,8 +27,17 @@ public final class SvgIconLoader {
     }
 
     /**
-     * Загружает SVG с одним составным path и viewBox="0 0 512 512".
-     * Вызывается в JavaFX Application Thread, например при создании кнопки.
+     * Загружает SVG-иконку из ресурсов приложения
+     * и масштабирует её до размера 20 × 20.
+     * Поддерживает SVG с одним элементом {@code path}
+     * и атрибутом {@code viewBox="0 0 512 512"}.
+     *
+     * @param resourcePath путь к SVG-файлу в ресурсах приложения
+     * @return графический элемент JavaFX для отображения иконки
+     * @throws IllegalArgumentException если ресурс отсутствует
+     *         или структура SVG не поддерживается
+     * @throws IllegalStateException если произошла ошибка чтения
+     *         или разбора SVG-файла
      */
     public static Node createIcon(String resourcePath) {
         try (InputStream stream = SvgIconLoader.class.getResourceAsStream(resourcePath)) {
@@ -64,6 +77,14 @@ public final class SvgIconLoader {
         }
     }
 
+    /**
+     * Проверяет структуру SVG-документа и создаёт векторный контур иконки.
+     *
+     * @param resourcePath путь к ресурсу для формирования сообщения об ошибке
+     * @param svg корневой элемент SVG-документа
+     * @return векторный контур иконки
+     * @throws IllegalArgumentException если структура SVG не поддерживается
+     */
     private static SVGPath getShape(String resourcePath, Element svg) {
         var paths = svg.getElementsByTagName("path");
         // 0, 0 - начало координат

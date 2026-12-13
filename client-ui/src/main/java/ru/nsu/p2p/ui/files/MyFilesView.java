@@ -36,6 +36,12 @@ import ru.nsu.p2p.ui.format.DataSizeFormatters;
 
 import javafx.scene.Parent;
 
+/**
+ * Экран управления локальными файлами пользователя.
+ * Позволяет просматривать содержимое папки раздач,
+ * добавлять и удалять файлы, получать сведения о них
+ * и отслеживать состояние раздач.
+ */
 public class MyFilesView {
     private static final double NAME_COLUMN_WIDTH = 450;
     private static final double SIZE_COLUMN_WIDTH = 150;
@@ -71,6 +77,15 @@ public class MyFilesView {
     private final BooleanProperty fileOperationRunning =
             new SimpleBooleanProperty(false);
 
+    /**
+     * Создаёт экран локальных файлов и запускает загрузку
+     * содержимого папки раздач.
+     *
+     * @param stage родительское окно для диалогов
+     * @param sharedFilesService сервис работы с локальными файлами
+     * @param fileExecutor исполнитель фоновых файловых операций
+     * @param shareApi интерфейс управления раздачами
+     */
     public MyFilesView(
             Stage stage, SharedFilesService sharedFilesService, Executor fileExecutor, ShareApi shareApi
     ) {
@@ -82,18 +97,36 @@ public class MyFilesView {
         this.root = createView();
     }
 
+    /**
+     * Возвращает корневой элемент экрана локальных файлов.
+     *
+     * @return корневой элемент интерфейса
+     */
     public Parent getView() {
         return root;
     }
 
+    /**
+     * Повторно считывает содержимое папки раздач
+     * и обновляет таблицу локальных файлов.
+     */
     public void refreshFiles() {
         loadFiles(true);
     }
 
+    /**
+     * Проверяет, выполняется ли файловая операция.
+     *
+     * @return {@code true}, если файловая операция ещё не завершена
+     */
     public boolean isFileOperationRunning() {
         return fileOperationRunning.get();
     }
 
+    /**
+     * Асинхронно запрашивает список раздач у клиентского ядра
+     * и отображает сведения о первой доступной раздаче.
+     */
     public void refreshShares() {
         ApiResponses.request(shareApi::listShares, (shares, error) -> {
             if (error != null) {
@@ -106,6 +139,12 @@ public class MyFilesView {
         });
     }
 
+    /**
+     * Обновляет отображаемое состояние раздачи.
+     * Игнорирует устаревшие снимки той же раздачи.
+     *
+     * @param share снимок состояния раздачи
+     */
     public void showShare(ShareSnapshot share) {
         if (latestShare != null && latestShare.shareId().equals(share.shareId())
                 && latestShare.revision() > share.revision()) {
@@ -458,6 +497,17 @@ public class MyFilesView {
         }
     }
 
+    /**
+     * Выполняет файловую операцию в фоновом потоке.
+     * На время выполнения блокирует повторный запуск файловых операций.
+     * При успешном завершении передаёт результат обработчику
+     * в потоке JavaFX, при ошибке отображает предупреждение.
+     *
+     * @param <T> тип результата файловой операции
+     * @param errorTitle заголовок сообщения об ошибке
+     * @param operation выполняемая файловая операция
+     * @param onSuccess обработчик успешного завершения
+     */
     private <T> void runFileTask(
             String errorTitle, Callable<T> operation, Consumer<T> onSuccess
     ) {
