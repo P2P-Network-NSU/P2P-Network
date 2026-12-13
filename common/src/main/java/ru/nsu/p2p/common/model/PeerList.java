@@ -1,6 +1,7 @@
 package ru.nsu.p2p.common.model;
 
 import java.util.List;
+import java.util.Objects;
 
 
 /**
@@ -16,4 +17,8 @@ public record PeerList(
     List<PeerInfo> peers
 ) {
 
+    public PeerList {
+        Objects.requireNonNull(fileId);
+        peers = List.copyOf(peers);
+    }
 }

@@ -17,4 +17,7 @@ public record CatalogPage(
         long nextOffset,
         long totalCount
 ) {
+    public CatalogPage {
+        entries = List.copyOf(entries);
+    }
 }

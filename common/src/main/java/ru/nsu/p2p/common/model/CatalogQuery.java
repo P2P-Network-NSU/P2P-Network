@@ -1,6 +1,8 @@
 package ru.nsu.p2p.common.model;
 
 
+import java.util.Objects;
+
 /**
  * Критерии поиска файлов в каталоге трекера.
  *

@@ -1,5 +1,7 @@
 package ru.nsu.p2p.common.transfer;
 
+import java.util.Objects;
+
 /**
  * Запрос на запуск скачивания файла из P2P-сети.
  * Передается из UI в ядро через {@link ru.nsu.p2p.common.api.TransferApi}.
@@ -14,4 +16,8 @@ public record DownloadRequest(
     String targetPath
 ) {
 
+    public DownloadRequest {
+        Objects.requireNonNull(fileId);
+        Objects.requireNonNull(targetPath);
+    }
 }
