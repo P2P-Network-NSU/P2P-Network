@@ -55,6 +55,11 @@ import ru.nsu.p2p.ui.stream.StreamView;
 // ListView - элемент интерфейса со списком строк
 // TableView - таблица
 
+/**
+ * Главное JavaFX-приложение P2P-клиента.
+ * Отвечает за создание основного окна, навигацию между разделами,
+ * инициализацию клиента и обработку событий клиентского ядра.
+ */
 public final class P2pApplication extends Application {
 
     private static final double MIN_WINDOW_WIDTH = 600;
@@ -72,6 +77,14 @@ public final class P2pApplication extends Application {
     private static int peerPort;
     private static boolean demoMode;
 
+    /**
+     * Запускает графический интерфейс с переданными реализациями API.
+     *
+     * @param args аргументы командной строки
+     * @param apis набор интерфейсов клиентского ядра
+     * @param peerPort порт локального пира
+     * @param demoMode признак запуска в демонстрационном режиме
+     */
     public static void launchUi(
             String[] args, ClientApis apis, int peerPort, boolean demoMode
     ) {
@@ -95,6 +108,13 @@ public final class P2pApplication extends Application {
     private int statusRevision = -1;
     private boolean stopping;
 
+    /**
+     * Инициализирует рабочие директории, настройки клиента
+     * и компоненты графического интерфейса.
+     * Запускает клиентское ядро и подписывается на его события.
+     *
+     * @param stage главное окно приложения
+     */
     @Override
     public void start(Stage stage) {
         System.setProperty("prism.lcdtext", "false");
@@ -138,7 +158,7 @@ public final class P2pApplication extends Application {
         BorderPane root = new BorderPane();
 
         // Окно с каталогом сети
-        Parent catalogNetworkView = new CatalogView(apis.catalog()).getView();
+        CatalogView catalogScreen = new CatalogView(apis.catalog());
 
         DownloadsView downloadsScreen = new DownloadsView(
                 apis.peerDownloads(), apis.transfers(), directories.downloads()
@@ -173,7 +193,7 @@ public final class P2pApplication extends Application {
         Parent leftMenuWithButtons = createLeftMenuWithButtons(
                 root,
                 myFilesView,
-                catalogNetworkView,
+                catalogScreen,
                 downloadsView,
                 streamView,
                 settingsView
@@ -226,6 +246,10 @@ public final class P2pApplication extends Application {
         );
     }
 
+    /**
+     * Закрывает подписку на события клиента, инициирует завершение
+     * работы ядра и останавливает исполнитель файловых операций.
+     */
     @Override
     public void stop() {
         stopping = true;
@@ -242,6 +266,13 @@ public final class P2pApplication extends Application {
         }
     }
 
+    /**
+     * Подписывается на события клиентского ядра и передаёт
+     * обновления соответствующим компонентам интерфейса.
+     *
+     * @param downloads экран загрузок
+     * @param myFiles экран локальных файлов
+     */
     private void subscribeToEvents(DownloadsView downloads, MyFilesView myFiles) {
         eventsSubscription = apis.events().subscribe(new ClientEventListener() {
             @Override
@@ -331,7 +362,7 @@ public final class P2pApplication extends Application {
     private static Parent createLeftMenuWithButtons(
             BorderPane root,
             Parent myFilesView,
-            Parent catalogNetworkView,
+            CatalogView catalogScreen,
             Parent downloadsView,
             Parent streamView,
             Parent settingsView
@@ -359,7 +390,8 @@ public final class P2pApplication extends Application {
         // Функционал этих кнопок
         catalogNetworkButton.setOnAction(event -> {
             setActiveButton(catalogNetworkButton, menuButtons);
-            root.setCenter(catalogNetworkView);
+            root.setCenter(catalogScreen.getView());
+            catalogScreen.onOpen();
         });
 
         downloadsButton.setOnAction(event -> {

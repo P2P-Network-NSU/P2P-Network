@@ -4,6 +4,10 @@ import javafx.scene.Parent;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 
+/**
+ * Экран настроек клиентского приложения.
+ * Содержит временную заглушку раздела.
+ */
 public class SettingsView {
 
     private final Parent root;

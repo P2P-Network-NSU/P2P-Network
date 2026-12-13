@@ -179,7 +179,7 @@ class TrackerServiceTest {
 
     @Test
     void searchCatalog_anyPath_returnCatalogPage() {
-        CatalogQuery query = new CatalogQuery("456", 0, 10);
+        CatalogQuery query = new CatalogQuery("456", 0, 2);
         FileManifest manifest1 = new FileManifest(
             "1",
             "name1",
@@ -200,7 +200,7 @@ class TrackerServiceTest {
         CatalogRepository.FileRecord record2 = new FileRecord(manifest2, "098", "456");
 
         when(fileStorageMock.search(query))
-            .thenReturn(List.of(record1, record2));
+            .thenReturn(new CatalogRepository.SearchResult(List.of(record1, record2), 2));
 
         PeerInfo fakePeer1 = new PeerInfo("p1", new PeerAddress("1.1.1.1", 1), Instant.now());
         PeerInfo fakePeer2 = new PeerInfo("p2", new PeerAddress("2.2.2.2", 2), Instant.now());
@@ -218,6 +218,7 @@ class TrackerServiceTest {
         assertEquals(2, page.entries().get(0).availablePeerCount());
         assertEquals(0, page.entries().get(1).availablePeerCount());
         assertEquals(0, page.nextOffset());
+        assertEquals(2L, page.totalCount());
     }
 
     @Test

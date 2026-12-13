@@ -95,26 +95,26 @@ public class TrackerService {
     }
 
     public CatalogPage searchCatalog(CatalogQuery query) {
-        List<CatalogRepository.FileRecord> fileRecords = fileStorage.search(query);
+        var result = fileStorage.search(query);
 
-        List<CatalogEntry> catalogEntries = fileRecords.stream()
-            .map(record ->
-                new CatalogEntry(
-                    record.manifest().fileId(),
-                    record.title(),
-                    record.description(),
-                    record.manifest().originalName(),
-                    record.manifest().sizeBytes(),
-                    record.manifest().mediaType(),
-                    peerStorage.findAvailablePeers(record.manifest().fileId()).size()
+        List<CatalogEntry> catalogEntries = result.entries().stream()
+                .map(record -> new CatalogEntry(
+                        record.manifest().fileId(),
+                        record.title(),
+                        record.description(),
+                        record.manifest().originalName(),
+                        record.manifest().sizeBytes(),
+                        record.manifest().mediaType(),
+                        peerStorage.findAvailablePeers(record.manifest().fileId()).size()
                 ))
-            .toList();
+                .toList();
 
-        long nextOffset = fileRecords.size() < query.limit() ?
-            0 :
-            query.offset() + query.limit();
+        long endOffset = query.offset() + catalogEntries.size();
+        long nextOffset = !catalogEntries.isEmpty() && endOffset < result.totalCount()
+                ? endOffset
+                : 0;
 
-        return new CatalogPage(catalogEntries, nextOffset);
+        return new CatalogPage(catalogEntries, nextOffset, result.totalCount());
     }
 
     public FileManifest getManifest(String fileId) {

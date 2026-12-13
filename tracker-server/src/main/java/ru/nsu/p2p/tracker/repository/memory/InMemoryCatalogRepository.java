@@ -30,13 +30,18 @@ public class InMemoryCatalogRepository implements CatalogRepository {
     }
 
     @Override
-    public List<FileRecord> search(CatalogQuery query) {
-        return storage.values().stream()
-            .filter(record -> matchesSearchText(record, query.text()))
-            .sorted(Comparator.comparing(record -> record.manifest().fileId()))
-            .skip(query.offset())
-            .limit(query.limit())
-            .toList();
+    public SearchResult search(CatalogQuery query) {
+        List<FileRecord> matches = storage.values().stream()
+                .filter(record -> matchesSearchText(record, query.text()))
+                .sorted(Comparator.comparing(record -> record.manifest().fileId()))
+                .toList();
+
+        List<FileRecord> entries = matches.stream()
+                .skip(query.offset())
+                .limit(query.limit())
+                .toList();
+
+        return new SearchResult(entries, matches.size());
     }
 
     private boolean matchesSearchText(FileRecord record, String searchText) {
