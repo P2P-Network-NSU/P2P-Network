@@ -1,5 +1,7 @@
 package ru.nsu.p2p.common.model;
 
+import java.util.Objects;
+
 /**
  * Ответ Трекера на успешную регистрацию пира.
  * Содержит параметры аренды (Lease) для поддержания активности в сети.
@@ -14,4 +16,7 @@ public record PeerLeaseResponse(
     int leaseTtlSeconds
 ) {
 
+    public PeerLeaseResponse {
+        Objects.requireNonNull(address);
+    }
 }

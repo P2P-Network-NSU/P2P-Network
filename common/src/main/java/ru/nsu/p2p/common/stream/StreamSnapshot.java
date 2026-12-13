@@ -1,5 +1,6 @@
 package ru.nsu.p2p.common.stream;
 
+import java.util.Objects;
 import ru.nsu.p2p.common.error.OperationError;
 
 
@@ -23,4 +24,8 @@ public record StreamSnapshot(
     OperationError lastError
 ) {
 
+    public StreamSnapshot {
+        Objects.requireNonNull(transferId);
+        Objects.requireNonNull(state);
+    }
 }

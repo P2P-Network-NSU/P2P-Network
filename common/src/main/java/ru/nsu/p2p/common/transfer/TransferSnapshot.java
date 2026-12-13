@@ -1,7 +1,7 @@
 package ru.nsu.p2p.common.transfer;
 
 import java.nio.file.Path;
-
+import java.util.Objects;
 import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.model.PeerInfo;
 
@@ -37,5 +37,12 @@ public record TransferSnapshot(
     Path localPath,
     OperationError lastError
 ) {
+
+    public TransferSnapshot {
+        Objects.requireNonNull(transferId);
+        Objects.requireNonNull(fileId);
+        Objects.requireNonNull(fileName);
+        Objects.requireNonNull(state);
+    }
 
 }

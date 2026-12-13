@@ -1,6 +1,7 @@
 package ru.nsu.p2p.common.model;
 
 import java.util.List;
+import java.util.Objects;
 
 
 /**
@@ -29,4 +30,10 @@ public record FileManifest(
     String mediaType
 ) {
 
+    public FileManifest {
+        Objects.requireNonNull(fileId);
+        Objects.requireNonNull(originalName);
+        Objects.requireNonNull(mediaType);
+        chunkHashes = List.copyOf(chunkHashes);
+    }
 }

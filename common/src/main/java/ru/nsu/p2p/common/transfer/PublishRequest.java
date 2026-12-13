@@ -1,6 +1,7 @@
 package ru.nsu.p2p.common.transfer;
 
 import java.nio.file.Path;
+import java.util.Objects;
 
 /**
  * Запрос на публикацию локального файла в P2P-сеть.
@@ -17,4 +18,8 @@ public record PublishRequest(
     String description
 ) {
 
+    public PublishRequest {
+        Objects.requireNonNull(localPath);
+        Objects.requireNonNull(title);
+    }
 }

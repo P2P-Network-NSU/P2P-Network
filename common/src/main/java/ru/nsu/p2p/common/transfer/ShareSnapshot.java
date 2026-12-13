@@ -1,5 +1,6 @@
 package ru.nsu.p2p.common.transfer;
 
+import java.util.Objects;
 import ru.nsu.p2p.common.error.OperationError;
 
 
@@ -28,4 +29,10 @@ public record ShareSnapshot(
     OperationError lastError
 ) {
 
+    public ShareSnapshot {
+        Objects.requireNonNull(shareId);
+        Objects.requireNonNull(fileId);
+        Objects.requireNonNull(fileName);
+        Objects.requireNonNull(state);
+    }
 }

@@ -1,7 +1,7 @@
 package ru.nsu.p2p.common.client;
 
 import java.nio.file.Path;
-
+import java.util.Objects;
 import ru.nsu.p2p.common.model.PeerAddress;
 
 /**
@@ -37,4 +37,11 @@ public record ClientSettings(
     int peerRefreshIntervalSec
 ) {
 
+    public ClientSettings {
+        Objects.requireNonNull(trackerAddress);
+        Objects.requireNonNull(advertisedPeerAddress);
+        Objects.requireNonNull(peerId);
+        Objects.requireNonNull(cacheDirectory);
+        Objects.requireNonNull(sharedDirectory);
+    }
 }
