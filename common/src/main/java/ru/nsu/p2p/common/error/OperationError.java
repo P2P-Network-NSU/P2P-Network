@@ -1,5 +1,7 @@
 package ru.nsu.p2p.common.error;
 
+import java.util.Objects;
+
 /**
  * Неизменяемый DTO, описывающий ошибку.
  * Встраивается в Snapshots (TransferSnapshot, StreamSnapshot) для передачи в UI.
@@ -15,4 +17,8 @@ public record OperationError(
     boolean retryable
 ) {
 
+    public OperationError {
+        Objects.requireNonNull(code);
+        Objects.requireNonNull(message);
+    }
 }

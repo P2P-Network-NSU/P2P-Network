@@ -1,6 +1,8 @@
 package ru.nsu.p2p.common.model;
 
 
+import java.util.Objects;
+
 /**
  * Краткая информация о файле, доступном в P2P-сети.
  * Используется для отображения списка файлов в UI (результаты поиска).
@@ -24,4 +26,11 @@ public record CatalogEntry(
     int availablePeerCount
 ) {
 
+    public CatalogEntry {
+        Objects.requireNonNull(fileId);
+        Objects.requireNonNull(title);
+        Objects.requireNonNull(description);
+        Objects.requireNonNull(originalName);
+        Objects.requireNonNull(mediaType);
+    }
 }

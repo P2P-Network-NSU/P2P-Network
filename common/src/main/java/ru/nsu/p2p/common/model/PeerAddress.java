@@ -1,6 +1,8 @@
 package ru.nsu.p2p.common.model;
 
 
+import java.util.Objects;
+
 /**
  * Физический сетевой адрес пира для установки прямого TCP-соединения.
  *
@@ -12,4 +14,7 @@ public record PeerAddress(
     int port
 ) {
 
+    public PeerAddress {
+        Objects.requireNonNull(host);
+    }
 }

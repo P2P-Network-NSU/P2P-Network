@@ -1,5 +1,6 @@
 package ru.nsu.p2p.common.client;
 
+import java.util.Objects;
 import ru.nsu.p2p.common.error.OperationError;
 
 /**
@@ -22,4 +23,7 @@ public record ClientStatusSnapshot(
     OperationError lastError
 ) {
 
+    public ClientStatusSnapshot {
+        Objects.requireNonNull(trackerConnectionState);
+    }
 }

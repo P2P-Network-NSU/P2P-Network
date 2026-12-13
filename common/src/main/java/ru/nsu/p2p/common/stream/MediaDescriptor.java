@@ -1,5 +1,7 @@
 package ru.nsu.p2p.common.stream;
 
+import java.util.Objects;
+
 /**
  * Метаданные медиапотока.
  * Используются локальным HTTP-сервером для формирования правильных HTTP-заголовков
@@ -13,4 +15,10 @@ public record MediaDescriptor(
     String mediaType
 ) {
 
+    public MediaDescriptor {
+        Objects.requireNonNull(transferId);
+        Objects.requireNonNull(fileId);
+        Objects.requireNonNull(fileName);
+        Objects.requireNonNull(mediaType);
+    }
 }

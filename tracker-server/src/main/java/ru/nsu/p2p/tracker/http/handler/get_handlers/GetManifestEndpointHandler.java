@@ -12,7 +12,7 @@ import ru.nsu.p2p.tracker.service.TrackerService;
 import tech.kwik.flupke.server.HttpServerRequest;
 import tech.kwik.flupke.server.HttpServerResponse;
 
-public class GetManifestEndpointHandler implements EndpointHandler {
+public final class GetManifestEndpointHandler implements EndpointHandler {
 
     private final TrackerService trackerService;
 

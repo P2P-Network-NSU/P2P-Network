@@ -10,7 +10,7 @@ import tech.kwik.core.server.ServerConnector;
 import tech.kwik.flupke.server.Http3ApplicationProtocolFactory;
 import tech.kwik.flupke.server.HttpRequestHandler;
 
-public class Http3TrackerServer {
+public final class Http3TrackerServer {
 
     private static final int MAX_OPEN_BIDIRECTIONAL_STREAMS = 100;
     private static final int MAX_OPEN_UNIDIRECTIONAL_STREAMS = 3;

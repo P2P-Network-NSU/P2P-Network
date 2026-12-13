@@ -1,6 +1,7 @@
 package ru.nsu.p2p.common.model;
 
 import java.time.Instant;
+import java.util.Objects;
 
 
 /**
@@ -17,4 +18,9 @@ public record PeerInfo(
     Instant lastSeen
 ) {
 
+    public PeerInfo {
+        Objects.requireNonNull(peerId);
+        Objects.requireNonNull(address);
+        Objects.requireNonNull(lastSeen);
+    }
 }

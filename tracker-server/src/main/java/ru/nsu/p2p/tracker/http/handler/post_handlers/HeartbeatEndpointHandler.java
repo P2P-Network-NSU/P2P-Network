@@ -9,7 +9,7 @@ import ru.nsu.p2p.tracker.service.TrackerService;
 import tech.kwik.flupke.server.HttpServerRequest;
 import tech.kwik.flupke.server.HttpServerResponse;
 
-public class HeartbeatEndpointHandler implements EndpointHandler {
+public final class HeartbeatEndpointHandler implements EndpointHandler {
 
     private final TrackerService trackerService;
 
