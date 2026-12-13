@@ -13,6 +13,7 @@ import javafx.scene.layout.VBox;
 import ru.nsu.p2p.common.api.CatalogApi;
 import ru.nsu.p2p.common.model.CatalogEntry;
 import ru.nsu.p2p.common.model.CatalogQuery;
+import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.ui.api.ApiResponses;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
 
@@ -22,7 +23,7 @@ public class CatalogView {
 
     private final Parent root;
 
-    private static final int LIMIT_PAGE = 1;
+    private static final int LIMIT_PAGE = 20;
 
     private static final int ID_COLUMN_WIDTH = 100;
     private static final int NAME_COLUMN_WIDTH = 100;
@@ -42,6 +43,15 @@ public class CatalogView {
     private String activeQuery = "";
     private long currentPage = 1;
     private long totalPages;
+
+    private final Label fileTitle = new Label("Выберите файл в таблице");
+    private final Label fileDescription = new Label();
+    private final Label fileInfo = new Label();
+    private final Label peersStatus = new Label();
+
+    private final TableView<PeerInfo> peersTable = new TableView<>();
+
+    private long selectionVersion;
 
     public CatalogView(CatalogApi catalogApi) {
         this.catalogApi = catalogApi;
@@ -73,33 +83,33 @@ public class CatalogView {
         search.getStyleClass().add("search-box");
         HBox.setHgrow(inputField, Priority.ALWAYS);
 
-        Label fileTitle = new Label("Выберите файл в таблице");
+        configurePeersTable();
+
         fileTitle.getStyleClass().add("status-label");
-        fileTitle.visibleProperty().bind(Bindings.isNotEmpty(catalogTable.getItems()));
-        fileTitle.managedProperty().bind(fileTitle.visibleProperty());
 
-        Label fileDescription = new Label();
         fileDescription.setWrapText(true);
-        fileDescription.managedProperty().bind(fileDescription.textProperty().isNotEmpty());
+        fileDescription.managedProperty().bind(
+                fileDescription.textProperty().isNotEmpty()
+        );
 
-        catalogTable.getSelectionModel().selectedItemProperty().addListener((obs, oldFile, file) -> {
-            if (file == null) {
-                fileTitle.setText("Выберите файл в таблице");
-                fileDescription.setText("");
-                return;
-            }
+        fileInfo.managedProperty().bind(
+                fileInfo.textProperty().isNotEmpty()
+        );
 
-            String titleText = file.title();
-            fileTitle.setText(titleText == null || titleText.isBlank() ? file.originalName() : titleText);
+        VBox fileDetails = new VBox(6, fileTitle, fileDescription, fileInfo);
+        fileDetails.setMinWidth(0);
+        HBox.setHgrow(fileDetails, Priority.ALWAYS);
 
-            String description = file.description();
-            fileDescription.setText(description == null || description.isBlank()
-                    ? "Описание не указано"
-                    : description);
-        });
+        HBox card = new HBox(24, fileDetails, peersTable);
+        card.visibleProperty().bind(Bindings.isNotEmpty(catalogTable.getItems()));
+        card.managedProperty().bind(card.visibleProperty());
 
-        VBox details = new VBox(status, fileTitle, fileDescription);
+        VBox details = new VBox(status, card);
         details.getStyleClass().add("status-bar");
+
+        catalogTable.getSelectionModel()
+                .selectedItemProperty()
+                .addListener((obs, oldFile, file) -> showFileDetails(file));
 
         VBox view = new VBox(title, search, catalogTable, pagination, new Separator(), details);
         view.setPadding(new Insets(24));
@@ -114,6 +124,11 @@ public class CatalogView {
 
     public void onOpen() {
         searchButton.fire();
+    }
+
+    public String getSelectedFileId() {
+        CatalogEntry file = catalogTable.getSelectionModel().getSelectedItem();
+        return file == null ? null : file.fileId();
     }
 
     private void loadCatalog(String queryText, long pageNumber) {
@@ -145,7 +160,7 @@ public class CatalogView {
                     catalogTable.getSelectionModel().clearSelection();
                     status.setText(page.totalCount() == 0
                             ? (queryText.isEmpty() ? "Каталог пуст" : "Ничего не найдено")
-                            : "Файлов: " + page.totalCount());
+                            : "Файлов по запросу: " + page.totalCount());
 
                     updatePagination();
                 }
@@ -188,8 +203,8 @@ public class CatalogView {
 
         // Фабрика ячейки
         sizeColumn.setCellFactory(column -> new TableCell<>() {
-                @Override
-                protected void updateItem(Number bytes, boolean empty) {
+            @Override
+            protected void updateItem(Number bytes, boolean empty) {
                 super.updateItem(bytes, empty);
 
                 if (empty || bytes == null) {
@@ -251,5 +266,127 @@ public class CatalogView {
         button.setDisable(pageNumber == currentPage);
         button.setOnAction(event -> loadCatalog(activeQuery, pageNumber));
         pagination.getChildren().add(button);
+    }
+
+    private void configurePeersTable() {
+        peersTable.getStyleClass().add("files-table");
+        peersTable.setColumnResizePolicy(
+                TableView.CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS
+        );
+
+        peersTable.setPrefWidth(300);
+        peersTable.setMinWidth(240);
+        peersTable.setPrefHeight(160);
+        peersTable.setMaxHeight(160);
+
+        peersTable.setPlaceholder(peersStatus);
+
+        peersTable.visibleProperty().bind(
+                catalogTable.getSelectionModel()
+                        .selectedItemProperty().isNotNull()
+        );
+        peersTable.managedProperty().bind(peersTable.visibleProperty());
+
+        TableColumn<PeerInfo, String> hostColumn =
+                new TableColumn<>("Источник");
+
+        TableColumn<PeerInfo, Number> portColumn =
+                new TableColumn<>("Порт");
+
+        hostColumn.setCellValueFactory(cellData ->
+                new ReadOnlyStringWrapper(
+                        cellData.getValue().address().host()
+                )
+        );
+
+        portColumn.setCellValueFactory(cellData ->
+                new ReadOnlyObjectWrapper<>(
+                        cellData.getValue().address().port()
+                )
+        );
+
+        hostColumn.setPrefWidth(210);
+        portColumn.setPrefWidth(90);
+
+        portColumn.setStyle("-fx-alignment: center-right;");
+
+        peersTable.getColumns().add(hostColumn);
+        peersTable.getColumns().add(portColumn);
+    }
+
+    private void showFileDetails(CatalogEntry file) {
+        long version = ++selectionVersion;
+
+        peersTable.getItems().clear();
+        fileInfo.setText("");
+        fileDescription.setText("");
+
+        if (file == null) {
+            fileTitle.setText("Выберите файл в таблице");
+            return;
+        }
+
+        String title = file.title();
+        fileTitle.setText(title == null || title.isBlank()
+                ? file.originalName()
+                : title);
+
+        String description = file.description();
+        fileDescription.setText(description == null || description.isBlank()
+                ? "Описание не указано"
+                : description);
+
+        loadManifest(file.fileId(), version);
+        loadPeers(file.fileId(), version);
+    }
+
+    private void loadManifest(String fileId, long version) {
+        fileInfo.setText("Загрузка сведений о файле…");
+
+        ApiResponses.request(
+                () -> catalogApi.getManifest(fileId),
+                (manifest, error) -> {
+                    if (version != selectionVersion) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        fileInfo.setText(
+                                "Ошибка получения сведений. "
+                                        + ApiResponses.message(error)
+                        );
+                        return;
+                    }
+
+                    fileInfo.setText(
+                            "Имя файла: " + manifest.originalName()
+                                    + "\nРазмер: "
+                                    + DataSizeFormatters.formatMiBValue(manifest.sizeBytes())
+                                    + " МиБ"
+                                    + "\nКоличество чанков: " + manifest.chunkHashes().size()
+                    );
+                }
+        );
+    }
+
+    private void loadPeers(String fileId, long version) {
+        peersStatus.setText("Загрузка источников…");
+
+        ApiResponses.request(
+                () -> catalogApi.getPeers(fileId),
+                (peerList, error) -> {
+                    if (version != selectionVersion) {
+                        return;
+                    }
+
+                    if (error != null) {
+                        peersStatus.setText("Ошибка загрузки источников");
+                        return;
+                    }
+
+                    peersTable.getItems().setAll(peerList.peers());
+                    peersStatus.setText("Нет доступных источников");
+                }
+        );
     }
 }
