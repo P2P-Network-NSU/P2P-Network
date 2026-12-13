@@ -54,7 +54,7 @@ import ru.nsu.p2p.common.transfer.PublishRequest;
 import ru.nsu.p2p.common.transfer.ShareSnapshot;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
 
-public class P2PClientCore implements
+public final class P2PClientCore implements
     ClientLifecycle,
     CatalogApi,
     TransferApi,

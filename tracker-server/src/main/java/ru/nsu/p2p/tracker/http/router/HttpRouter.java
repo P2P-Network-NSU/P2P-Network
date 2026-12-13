@@ -12,7 +12,7 @@ import tech.kwik.flupke.server.HttpRequestHandler;
 import tech.kwik.flupke.server.HttpServerRequest;
 import tech.kwik.flupke.server.HttpServerResponse;
 
-public class HttpRouter implements HttpRequestHandler {
+public final class HttpRouter implements HttpRequestHandler {
 
     private final Map<RouteKey, EndpointHandler> routes = new HashMap<>();
 

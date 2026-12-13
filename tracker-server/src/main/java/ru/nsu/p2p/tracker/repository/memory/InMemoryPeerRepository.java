@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.tracker.repository.PeerRepository;
 
-public class InMemoryPeerRepository implements PeerRepository {
+public final class InMemoryPeerRepository implements PeerRepository {
 
     // key - peerId, value - PeerInfo
     private final Map<String, PeerInfo> peersStorage;

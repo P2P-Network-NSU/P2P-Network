@@ -9,7 +9,7 @@ import ru.nsu.p2p.common.model.CatalogQuery;
 import ru.nsu.p2p.common.model.FileManifest;
 import ru.nsu.p2p.tracker.repository.CatalogRepository;
 
-public class InMemoryCatalogRepository implements CatalogRepository {
+public final class InMemoryCatalogRepository implements CatalogRepository {
 
     // key - fileId, value - fileRecord
     private final Map<String, FileRecord> storage;

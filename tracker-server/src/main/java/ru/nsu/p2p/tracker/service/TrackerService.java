@@ -16,7 +16,7 @@ import ru.nsu.p2p.common.model.PeerList;
 import ru.nsu.p2p.tracker.repository.CatalogRepository;
 import ru.nsu.p2p.tracker.repository.PeerRepository;
 
-public class TrackerService {
+public final class TrackerService {
 
     private final PeerRepository peerStorage;
     private final CatalogRepository fileStorage;
