@@ -80,8 +80,8 @@ public final class P2pApplication extends Application {
     /**
      * Запускает графический интерфейс с переданными реализациями API.
      *
-     * @param args аргументы командной строки
-     * @param apis набор интерфейсов клиентского ядра
+     * @param args     аргументы командной строки
+     * @param apis     набор интерфейсов клиентского ядра
      * @param peerPort порт локального пира
      * @param demoMode признак запуска в демонстрационном режиме
      */
@@ -135,6 +135,21 @@ public final class P2pApplication extends Application {
             );
 
             Path clientDirectory = Path.of(System.getProperty("user.home"), ".p2p-client-NSU");
+
+            String profile = args.get("profile");
+
+            if (profile != null) {
+                if (!profile.matches("[a-zA-Z0-9_-]{1,32}")) {
+                    throw new IllegalArgumentException(
+                            "Некорректное имя профиля"
+                    );
+                }
+
+                clientDirectory = clientDirectory
+                        .resolve("profiles")
+                        .resolve("peer-" + profile);
+            }
+
             if (demoMode) {
                 clientDirectory = clientDirectory.resolve("demo");
             }
@@ -217,7 +232,15 @@ public final class P2pApplication extends Application {
 
         scene.getStylesheets().add(stylesheet.toExternalForm());
 
-        stage.setTitle(demoMode ? "P2P Network — деморежим" : "P2P Network");
+        String windowTitle = demoMode
+                ? "P2P Network — деморежим"
+                : "P2P Network";
+
+        if (args.containsKey("profile")) {
+            windowTitle += " — " + args.get("profile");
+        }
+
+        stage.setTitle(windowTitle);
         stage.setScene(scene);
         stage.setMinWidth(MIN_WINDOW_WIDTH);
         stage.setMinHeight(MIN_WINDOW_HEIGHT);
@@ -233,14 +256,34 @@ public final class P2pApplication extends Application {
                     if (stopping) {
                         return;
                     }
-                    if (error == null) {
-                        showClientStatus(snapshot);
-                    } else {
+
+                    if (error != null) {
                         showTrackerStatus(ConnectionState.OFFLINE);
-                        System.err.println("Ошибка запуска ядра: " + ApiResponses.message(error));
+
+                        Alert alert = new Alert(Alert.AlertType.ERROR);
+                        alert.initOwner(stage);
+                        alert.setHeaderText("Не удалось запустить клиент");
+                        alert.setContentText(ApiResponses.message(error));
+                        alert.show();
+                        return;
                     }
 
+                    showClientStatus(snapshot);
                     downloadsScreen.refreshTransfers();
+
+                    if (!demoMode && !snapshot.peerServerRunning()) {
+                        Alert alert = new Alert(Alert.AlertType.WARNING);
+                        alert.initOwner(stage);
+                        alert.setHeaderText("Пир-сервер недоступен");
+                        alert.setContentText(
+                                snapshot.lastError() != null
+                                        ? snapshot.lastError().message()
+                                        : "Скачивание доступно, раздача файлов отключена."
+                        );
+                        alert.show();
+                        return;
+                    }
+
                     myFilesScreen.refreshShares();
                 }
         );
@@ -271,7 +314,7 @@ public final class P2pApplication extends Application {
      * обновления соответствующим компонентам интерфейса.
      *
      * @param downloads экран загрузок
-     * @param myFiles экран локальных файлов
+     * @param myFiles   экран локальных файлов
      */
     private void subscribeToEvents(DownloadsView downloads, MyFilesView myFiles) {
         eventsSubscription = apis.events().subscribe(new ClientEventListener() {
@@ -312,7 +355,8 @@ public final class P2pApplication extends Application {
         }
     }
 
-    private record ClientDirectories(Path shared, Path downloads, Path settings, Path temp) {}
+    private record ClientDirectories(Path shared, Path downloads, Path settings, Path temp) {
+    }
 
     private static ClientDirectories prepareDirectories(Path clientDirectory) throws IOException {
         return new ClientDirectories(
