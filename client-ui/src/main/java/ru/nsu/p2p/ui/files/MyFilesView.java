@@ -57,11 +57,11 @@ public class MyFilesView {
     private final TableView<SharedFileItem> files = new TableView<>();
     private final Label statusLabel = new Label("Выберите файл в таблице");
 
-    private final Label sizeFileLabel = new Label();
-    private final Label statusFileLabel = new Label();
-    private final Label countUploadsFileLabel = new Label();
+    private final Label fileSizeLabel = new Label();
+    private final Label shareStateLabel = new Label();
+    private final Label activeUploadsLabel = new Label();
 
-    private final Button replaceStatusFileUploadButton =
+    private final Button toggleShareButton =
             new Button("Начать раздачу");
 
     private final Button openFolderButton = new Button("Открыть папку");
@@ -71,7 +71,7 @@ public class MyFilesView {
 
     private final SharedFilesService sharedFilesService;
     private final ShareApi shareApi;
-    private final Label shareStatus = new Label("Запуск клиента…");
+    private final Label shareMessageLabel = new Label("Запуск клиента…");
     private final ObservableMap<String, ShareSnapshot> sharesByName =
             FXCollections.observableHashMap();
 
@@ -144,7 +144,7 @@ public class MyFilesView {
             refreshShares();
         } else {
             shareOperationRunning.set(false);
-            shareStatus.setText("Сетевая раздача отключена");
+            shareMessageLabel.setText("");
         }
     }
 
@@ -157,13 +157,13 @@ public class MyFilesView {
         }
 
         shareOperationRunning.set(true);
-        shareStatus.setText("Подготовка файлов к публикации…");
+        shareMessageLabel.setText("Подготовка файлов к публикации…");
 
         ApiResponses.request(shareApi::refreshShares, (shares, error) -> {
             shareOperationRunning.set(false);
 
             if (error != null) {
-                shareStatus.setText(
+                shareMessageLabel.setText(
                         "Ошибка публикации. " + ApiResponses.message(error)
                 );
                 return;
@@ -172,7 +172,7 @@ public class MyFilesView {
             shares.forEach(this::saveShare);
             updateShareDetails();
 
-            shareStatus.setText("");
+            shareMessageLabel.setText("");
         });
     }
 
@@ -270,32 +270,21 @@ public class MyFilesView {
             protected void updateItem(ShareState state, boolean empty) {
                 super.updateItem(state, empty);
 
-                if (empty) {
-                    setText(null);
-                    setStyle("");
-                } else if (state == null) {
-                    setText("—");
+                if (empty || state == null) {
+                    setText(empty ? null : "—");
                     setStyle("-fx-alignment: center;");
-                } else {
-                    switch (state) {
-                        case PREPARING -> {
-                            setText("Подготовка...");
-                            setStyle("-fx-text-fill: #ecc94b; -fx-alignment: center;"); // Желтый
-                        }
-                        case SHARING -> {
-                            setText("Раздаётся");
-                            setStyle("-fx-text-fill: #48bb78; -fx-alignment: center;"); // Зеленый
-                        }
-                        case STOPPED -> {
-                            setText("Остановлен");
-                            setStyle("-fx-text-fill: #a0aec0; -fx-alignment: center;"); // Серый
-                        }
-                        case FAILED -> {
-                            setText("Ошибка");
-                            setStyle("-fx-text-fill: #f56565; -fx-alignment: center;"); // Красный
-                        }
-                    }
+                    return;
                 }
+
+                String color = switch (state) {
+                    case PREPARING -> "#ecc94b";
+                    case SHARING -> "#48bb78";
+                    case STOPPED -> "#a0aec0";
+                    case FAILED -> "#f56565";
+                };
+
+                setText(formatShareState(state));
+                setStyle("-fx-text-fill: " + color + "; -fx-alignment: center;");
             }
         });
 
@@ -309,30 +298,29 @@ public class MyFilesView {
     }
 
     private void configureFileDetails() {
-        sizeFileLabel.managedProperty().bind(
-                sizeFileLabel.textProperty().isNotEmpty()
+        fileSizeLabel.managedProperty().bind(
+                fileSizeLabel.textProperty().isNotEmpty()
         );
 
-        statusFileLabel.managedProperty().bind(
-                statusFileLabel.textProperty().isNotEmpty()
+        shareStateLabel.managedProperty().bind(
+                shareStateLabel.textProperty().isNotEmpty()
         );
 
-        countUploadsFileLabel.managedProperty().bind(
-                countUploadsFileLabel.textProperty().isNotEmpty()
+        activeUploadsLabel.managedProperty().bind(
+                activeUploadsLabel.textProperty().isNotEmpty()
+        );
+
+        shareMessageLabel.visibleProperty().bind(
+                shareMessageLabel.textProperty().isNotEmpty()
+        );
+
+        shareMessageLabel.managedProperty().bind(
+                shareMessageLabel.visibleProperty()
         );
 
         statusLabel.getStyleClass().add("status-label");
 
-        // Button openFileButton = new Button("Открыть файл");
-        // FLAG_CHECK_LATER
-        // В БУДУЩЕМ ПОЛУЧАТЬ СТАТУС РАЗДАЧИ ДЛЯ ПЕРВОНАЧАЛЬНОГО ЗНАЧЕНИЯ ОТ ЯДРА ---
-        replaceStatusFileUploadButton.setGraphic(
-                createIcon("/icons/start-sharing.svg")
-        );
-        // FLAG_CHECK_LATER ---------------------------------------------------------
-
-        // Расположение всех элементов
-        HBox selectedFileActions = new HBox(/*openFileButton, FLAG_CHECK_LATER*/replaceStatusFileUploadButton);
+        HBox selectedFileActions = new HBox(toggleShareButton);
 
         selectedFileActions.visibleProperty().bind(
                 files.getSelectionModel().selectedItemProperty().isNotNull()
@@ -344,10 +332,11 @@ public class MyFilesView {
 
         statusBar.getChildren().setAll(
                 statusLabel,
-                sizeFileLabel,
-                statusFileLabel,
-                countUploadsFileLabel,
-                selectedFileActions
+                fileSizeLabel,
+                shareStateLabel,
+                activeUploadsLabel,
+                selectedFileActions,
+                shareMessageLabel
         );
         statusBar.setMinHeight(Region.USE_PREF_SIZE);
 
@@ -367,7 +356,7 @@ public class MyFilesView {
         addFileButton.disableProperty().bind(busy);
         openFolderButton.disableProperty().bind(fileOperationRunning);
 
-        replaceStatusFileUploadButton.disableProperty().bind(busy);
+        toggleShareButton.disableProperty().bind(busy);
 
         deleteButton.setOnAction(event -> deleteSelectedFile());
         addFileButton.setOnAction(event -> chooseAndCopyFile());
@@ -381,7 +370,7 @@ public class MyFilesView {
     }
 
     private void configureSharing() {
-        replaceStatusFileUploadButton.setOnAction(event -> {
+        toggleShareButton.setOnAction(event -> {
             SharedFileItem selected =
                     files.getSelectionModel().getSelectedItem();
 
@@ -407,14 +396,14 @@ public class MyFilesView {
                         shareOperationRunning.set(false);
 
                         if (error != null) {
-                            shareStatus.setText(
+                            shareMessageLabel.setText(
                                     "Ошибка раздачи. " + ApiResponses.message(error)
                             );
                             return;
                         }
 
                         showShare(updatedShare);
-                        shareStatus.setText("");
+                        shareMessageLabel.setText("");
                     }
             );
         });
@@ -454,8 +443,7 @@ public class MyFilesView {
                 fileActions,
                 files,
                 new Separator(),
-                statusBar,
-                shareStatus
+                statusBar
         );
 
         myFilesView.getStyleClass().add("my-files-view");
@@ -465,8 +453,6 @@ public class MyFilesView {
 
 
         files.setMinHeight(0);
-        //statusBar.setAlignment(Pos.CENTER_LEFT);
-        //statusBar.setPadding(new Insets(10));
 
         // Если в вертикальном контейнере появится дополнительное место, отдаем его списку files
         VBox.setVgrow(files, Priority.ALWAYS);
@@ -519,13 +505,11 @@ public class MyFilesView {
     private void deleteSelectedFile() {
         // getSelectionModel() - объект, который управляет выделением строк
         // getSelectedIndex() - номер выбранной строки. Нумерация с 0. Если нет выбора - -1
-        int index = files.getSelectionModel().getSelectedIndex();
+        SharedFileItem selected = files.getSelectionModel().getSelectedItem();
 
-        if (index < 0) {
+        if (selected == null) {
             return;
         }
-
-        SharedFileItem selected = files.getItems().get(index);
 
         ShareSnapshot share = sharesByName.get(selected.getName());
 
@@ -576,15 +560,15 @@ public class MyFilesView {
     private void showFileDetails(SharedFileItem selectedItem) {
         if (selectedItem == null) {
             statusLabel.setText("Выберите файл в таблице");
-            statusFileLabel.setText("");
-            sizeFileLabel.setText("");
-            countUploadsFileLabel.setText("");
+            shareStateLabel.setText("");
+            fileSizeLabel.setText("");
+            activeUploadsLabel.setText("");
             statusBar.getStyleClass().remove("card");
             return;
         }
 
         statusLabel.setText("Выбранный файл: " + selectedItem.getName());
-        sizeFileLabel.setText("Размер: " + DataSizeFormatters.formatMiBValue(selectedItem.getSize()) + " МиБ");
+        fileSizeLabel.setText("Размер: " + DataSizeFormatters.formatMiBValue(selectedItem.getSize()) + " МиБ");
         updateShareDetails();
 
         if (!statusBar.getStyleClass().contains("card")) {
@@ -662,38 +646,42 @@ public class MyFilesView {
                 && (share.state() == ShareState.SHARING
                 || share.state() == ShareState.STOPPED);
 
-        replaceStatusFileUploadButton.setVisible(canControl);
-        replaceStatusFileUploadButton.setManaged(canControl);
+        toggleShareButton.setVisible(canControl);
+        toggleShareButton.setManaged(canControl);
 
         if (share == null) {
-            statusFileLabel.setText("Состояние раздачи неизвестно");
-            countUploadsFileLabel.setText("");
+            shareStateLabel.setText("Состояние раздачи неизвестно");
+            activeUploadsLabel.setText("");
             return;
         }
 
-        String stateText = switch (share.state()) {
-            case PREPARING -> "Подготовка";
-            case SHARING -> "Раздаётся";
-            case STOPPED -> "Остановлена";
-            case FAILED -> "Ошибка";
-        };
+        shareStateLabel.setText(
+                "Состояние: " + formatShareState(share.state())
+        );
 
-        statusFileLabel.setText("Состояние: " + stateText);
-
-        countUploadsFileLabel.setText(
+        activeUploadsLabel.setText(
                 "Активных передач: " + share.activeUploadCount()
         );
 
         boolean isSharing = share.state() == ShareState.SHARING;
 
-        replaceStatusFileUploadButton.setText(
+        toggleShareButton.setText(
                 isSharing ? "Остановить раздачу" : "Начать раздачу"
         );
 
-        replaceStatusFileUploadButton.setGraphic(
+        toggleShareButton.setGraphic(
                 createIcon(isSharing
                         ? "/icons/stop-sharing.svg"
                         : "/icons/start-sharing.svg")
         );
+    }
+
+    private static String formatShareState(ShareState state) {
+        return switch (state) {
+            case PREPARING -> "Подготовка…";
+            case SHARING -> "Раздаётся";
+            case STOPPED -> "Остановлена";
+            case FAILED -> "Ошибка";
+        };
     }
 }

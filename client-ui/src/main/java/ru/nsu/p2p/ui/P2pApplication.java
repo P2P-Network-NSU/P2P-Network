@@ -540,7 +540,9 @@ public final class P2pApplication extends Application {
         statusBar.getStyleClass().add("tracker-status");
 
         // FLAG_CHECK_LATER: получать реальные скорости из ядра.
-        updateTransferSpeeds(1_234_567, 67);
+        //updateTransferSpeeds(1_234_567, 67);
+        downloadSpeedLabel.setText("↓ —");
+        uploadSpeedLabel.setText("↑ —");
 
         return statusBar;
     }
