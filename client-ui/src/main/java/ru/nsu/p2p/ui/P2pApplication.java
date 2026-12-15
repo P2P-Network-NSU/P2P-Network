@@ -257,6 +257,10 @@ public final class P2pApplication extends Application {
                         return;
                     }
 
+                    myFilesScreen.initializeSharing(
+                            error == null && !demoMode && snapshot.peerServerRunning()
+                    );
+
                     if (error != null) {
                         showTrackerStatus(ConnectionState.OFFLINE);
 
@@ -283,8 +287,6 @@ public final class P2pApplication extends Application {
                         alert.show();
                         return;
                     }
-
-                    myFilesScreen.refreshShares();
                 }
         );
     }
