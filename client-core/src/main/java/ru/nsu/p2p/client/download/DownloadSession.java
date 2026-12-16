@@ -65,16 +65,39 @@ final class DownloadSession implements AutoCloseable {
         return assembler.isComplete();
     }
 
-    synchronized Path finish() {
-        if (state == TransferState.COMPLETED) {
-            return localPath;
+    Path finish() {
+        synchronized (this) {
+            if (state == TransferState.COMPLETED) {
+                return localPath;
+            }
+
+            if (state != TransferState.DOWNLOADING
+                    && state != TransferState.QUEUED) {
+                throw ClientOperationExceptions.createInvalidStateException(
+                        "Нельзя завершить загрузку в состоянии " + state
+                );
+            }
+
+            activePeer = null;
+            state = TransferState.VERIFYING;
+            revision++;
         }
 
-        localPath = assembler.finish();
-        activePeer = null;
-        state = TransferState.COMPLETED;
-        revision++;
-        return localPath;
+        Path savedFile = assembler.finish();
+
+        synchronized (this) {
+            if (state != TransferState.VERIFYING) {
+                throw ClientOperationExceptions.createInvalidStateException(
+                        "Состояние изменилось во время проверки: " + state
+                );
+            }
+
+            localPath = savedFile;
+            state = TransferState.COMPLETED;
+            revision++;
+
+            return localPath;
+        }
     }
 
     synchronized long verifiedBytes() {

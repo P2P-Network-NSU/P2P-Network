@@ -229,19 +229,22 @@ public final class DownloadManager implements DownloadService {
             return CompletableFuture.failedFuture(new ClientOperationException(error));
         }
 
-        return CompletableFuture.completedFuture(session.snapshot());
+        return CompletableFuture.supplyAsync(
+                session::snapshot,
+                fileExecutor
+        );
     }
 
 
     @Override
     public CompletionStage<List<TransferSnapshot>> list() {
-        var snapshots = sessions.values().stream()
-            .map(DownloadSession::snapshot)
-            .toList();
-
-        return CompletableFuture.completedFuture(snapshots);
+        return CompletableFuture.supplyAsync(
+                () -> sessions.values().stream()
+                        .map(DownloadSession::snapshot)
+                        .toList(),
+                fileExecutor
+        );
     }
-
     @Override
     public CompletionStage<String> saveCopy(String transferId, Path targetPath) {
         return CompletableFuture.failedFuture(
