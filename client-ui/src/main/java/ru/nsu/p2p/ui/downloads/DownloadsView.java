@@ -15,9 +15,13 @@ import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.ui.api.ApiResponses;
+import ru.nsu.p2p.common.transfer.DownloadRequest;
+import ru.nsu.p2p.common.transfer.TransferState;
 
 import java.nio.file.Path;
 import java.util.regex.Pattern;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
@@ -47,6 +51,8 @@ public class DownloadsView {
     private final Path downloadDirectory;
     private final Label transferStatus = new Label("Получение списка загрузок…");
     private TransferSnapshot latestTransfer;
+    private String trackedId;
+    private boolean refreshing;
 
     /**
      * Создаёт экран загрузок и настраивает элементы
@@ -122,13 +128,65 @@ public class DownloadsView {
     }
 
     /**
-     * Асинхронно запрашивает список передач у клиентского ядра
-     * и отображает состояние первой доступной передачи.
+     * Запускает скачивание файла из сетевого каталога.
+     * Если файл уже скачивается, возвращает существующую передачу.
+     *
+     * @param fileId идентификатор файла
+     * @return снимок состояния передачи
+     */
+    public CompletionStage<TransferSnapshot> startCatalogDownload(String fileId) {
+        return transferApi.list().thenCompose(transfers -> {
+            for (TransferSnapshot transfer : transfers) {
+                if (fileId.equals(transfer.fileId()) && isActive(transfer)) {
+                    return CompletableFuture.completedFuture(transfer);
+                }
+            }
+
+            return transferApi.start(
+                    new DownloadRequest(fileId, downloadDirectory.toString())
+            );
+        });
+    }
+
+    private static boolean isActive(TransferSnapshot transfer) {
+        return switch (transfer.state()) {
+            case COMPLETED, FAILED, CANCELLED -> false;
+            default -> true;
+        };
+    }
+
+    /**
+     * Выбирает передачу для отображения состояния загрузки.
+     *
+     * @param transfer снимок выбранной передачи
+     */
+    public void trackTransfer(TransferSnapshot transfer) {
+        trackedId = transfer.transferId();
+        showTransfer(transfer);
+    }
+
+    /**
+     * Асинхронно обновляет состояние отслеживаемой передачи.
      */
     public void refreshTransfers() {
+        if (refreshing) {
+            return;
+        }
+
+        refreshing = true;
+
         ApiResponses.request(transferApi::list, (transfers, error) -> {
+            refreshing = false;
+
             if (error != null) {
-                transferStatus.setText("Ошибка списка загрузок. " + ApiResponses.message(error));
+                transferStatus.setText(
+                        "Ошибка обновления. " + ApiResponses.message(error)
+                );
+            } else if (trackedId != null) {
+                transfers.stream()
+                        .filter(t -> trackedId.equals(t.transferId()))
+                        .findFirst()
+                        .ifPresent(this::showTransfer);
             } else if (!transfers.isEmpty()) {
                 showTransfer(transfers.getFirst());
             } else if (latestTransfer == null) {
@@ -137,23 +195,36 @@ public class DownloadsView {
         });
     }
 
-    /**
-     * Обновляет сведения о передаче и рассчитывает процент загрузки
-     * по количеству проверенных байтов.
-     * Игнорирует устаревшие снимки той же передачи.
-     *
-     * @param transfer снимок состояния передачи
-     */
     public void showTransfer(TransferSnapshot transfer) {
-        if (latestTransfer != null && latestTransfer.transferId().equals(transfer.transferId())
+        if (trackedId != null && !trackedId.equals(transfer.transferId())) {
+            return;
+        }
+
+        if (latestTransfer != null
+                && latestTransfer.transferId().equals(transfer.transferId())
                 && latestTransfer.revision() > transfer.revision()) {
             return;
         }
+
         latestTransfer = transfer;
 
-        long progress = transfer.totalBytes() == 0 ? 0
-            : Math.round(100.0 * transfer.verifiedBytes() / transfer.totalBytes());
-        transferStatus.setText(transfer.fileName() + " · " + transfer.state() + " · " + progress + "%");
+        if (transfer.lastError() != null) {
+            transferStatus.setText(
+                    transfer.fileName() + " · " + transfer.lastError().message()
+            );
+            return;
+        }
+
+        long percent = transfer.totalBytes() == 0 ? 0
+                : Math.round(100.0 * transfer.verifiedBytes() / transfer.totalBytes());
+
+        if (transfer.state() == TransferState.COMPLETED) {
+            percent = 100;
+        }
+
+        transferStatus.setText(
+                transfer.fileName() + " · " + transfer.state() + " · " + percent + "%"
+        );
     }
 
     /**

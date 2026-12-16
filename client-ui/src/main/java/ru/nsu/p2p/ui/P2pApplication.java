@@ -46,6 +46,11 @@ import ru.nsu.p2p.ui.format.DataSizeFormatters;
 import ru.nsu.p2p.ui.settings.SettingsView;
 import ru.nsu.p2p.ui.stream.StreamView;
 
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.util.Duration;
+
 // Stage - Окно
 // Scene - Содержимое окна
 // Label - Надпись
@@ -178,7 +183,26 @@ public final class P2pApplication extends Application {
         DownloadsView downloadsScreen = new DownloadsView(
                 apis.peerDownloads(), apis.transfers(), directories.downloads()
         );
-        Parent downloadsView = downloadsScreen.getView();
+        Timeline timer = new Timeline(
+                new KeyFrame(
+                        Duration.millis(500),
+                        event -> downloadsScreen.refreshTransfers()
+                )
+        );
+
+        timer.setCycleCount(Animation.INDEFINITE);
+
+        downloadsScreen.getView().sceneProperty().addListener(
+                (observable, oldScene, newScene) -> {
+                    if (newScene == null) {
+                        timer.stop();
+                    } else {
+                        timer.playFromStart();
+                    }
+                }
+        );
+
+        stage.setOnHidden(event -> timer.stop());
 
         // Окно с файлами пользователя
         MyFilesView myFilesScreen =
@@ -209,7 +233,7 @@ public final class P2pApplication extends Application {
                 root,
                 myFilesView,
                 catalogScreen,
-                downloadsView,
+                downloadsScreen,
                 streamView,
                 settingsView
         );
@@ -409,7 +433,7 @@ public final class P2pApplication extends Application {
             BorderPane root,
             Parent myFilesView,
             CatalogView catalogScreen,
-            Parent downloadsView,
+            DownloadsView downloadsScreen,
             Parent streamView,
             Parent settingsView
     ) {
@@ -442,9 +466,19 @@ public final class P2pApplication extends Application {
 
         downloadsButton.setOnAction(event -> {
             setActiveButton(downloadsButton, menuButtons);
-            root.setCenter(downloadsView);
+            root.setCenter(downloadsScreen.getView());
         });
 
+        catalogScreen.configureDownload(
+                downloadsScreen::startCatalogDownload,
+                transfer -> {
+                    downloadsScreen.trackTransfer(transfer);
+
+                    if (root.getCenter() == catalogScreen.getView()) {
+                        downloadsButton.fire();
+                    }
+                }
+        );
         myFilesButton.setOnAction(event -> {
             setActiveButton(myFilesButton, menuButtons);
             root.setCenter(myFilesView);

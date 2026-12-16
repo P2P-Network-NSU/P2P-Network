@@ -17,6 +17,13 @@ import ru.nsu.p2p.ui.api.ApiResponses;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
+
+import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
@@ -52,6 +59,10 @@ public class CatalogView {
     private final TableView<CatalogEntry> catalogTable;
 
     private final Button searchButton;
+    private final Button downloadButton = new Button();
+
+    private final BooleanProperty startingDownload =
+            new SimpleBooleanProperty(false);
 
     private final Label status;
     private final HBox pagination = new HBox();
@@ -128,6 +139,43 @@ public class CatalogView {
         return file == null ? null : file.fileId();
     }
 
+    /**
+     * Настраивает запуск скачивания выбранного файла.
+     *
+     * @param start операция запуска скачивания
+     * @param onStarted обработчик успешного запуска
+     */
+    public void configureDownload(
+            Function<String, CompletionStage<TransferSnapshot>> start,
+            Consumer<TransferSnapshot> onStarted
+    ) {
+        downloadButton.setOnAction(event -> {
+            String fileId = getSelectedFileId();
+
+            if (fileId == null || startingDownload.get()) {
+                return;
+            }
+
+            startingDownload.set(true);
+
+            ApiResponses.request(
+                    () -> start.apply(fileId),
+                    (transfer, error) -> {
+                        startingDownload.set(false);
+
+                        if (error != null) {
+                            status.setText(
+                                    "Не удалось начать загрузку. "
+                                            + ApiResponses.message(error)
+                            );
+                            return;
+                        }
+
+                        onStarted.accept(transfer);
+                    }
+            );
+        });
+    }
 
     private HBox createSearchBox() {
         inputField.setPromptText("Имя файла");
@@ -139,7 +187,21 @@ public class CatalogView {
 
         inputField.setOnAction(event -> searchButton.fire());
 
-        HBox search = new HBox(inputField, searchButton);
+        downloadButton.setGraphic(createIcon("/icons/download.svg"));
+
+        downloadButton.disableProperty().bind(
+                catalogTable.getSelectionModel().selectedItemProperty().isNull()
+                        .or(searchButton.disableProperty())
+                        .or(startingDownload)
+        );
+
+        downloadButton.textProperty().bind(
+                Bindings.when(startingDownload)
+                        .then("Запуск…")
+                        .otherwise("Скачать")
+        );
+
+        HBox search = new HBox(inputField, searchButton, downloadButton);
         search.getStyleClass().add("search-box");
         HBox.setHgrow(inputField, Priority.ALWAYS);
 
@@ -494,7 +556,26 @@ public class CatalogView {
                 }
             });
 
-            ContextMenu menu = new ContextMenu(copyId, copyName);
+            MenuItem download = new MenuItem("Скачать");
+            download.setGraphic(createIcon("/icons/download.svg"));
+
+            download.disableProperty().bind(
+                    startingDownload.or(searchButton.disableProperty())
+            );
+
+            download.setOnAction(event -> {
+                if (!row.isEmpty()) {
+                    catalogTable.getSelectionModel().clearAndSelect(row.getIndex());
+                    downloadButton.fire();
+                }
+            });
+
+            ContextMenu menu = new ContextMenu(
+                    download,
+                    new SeparatorMenuItem(),
+                    copyId,
+                    copyName
+            );
 
             row.contextMenuProperty().bind(
                     Bindings.when(row.emptyProperty())
