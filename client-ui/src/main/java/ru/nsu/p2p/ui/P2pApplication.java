@@ -1,8 +1,13 @@
 package ru.nsu.p2p.ui;
 
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Application;
 import javafx.geometry.Orientation;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
@@ -10,46 +15,38 @@ import javafx.scene.layout.*;
 import javafx.scene.shape.Circle;
 import javafx.scene.text.Font;
 import javafx.stage.Stage;
-
-import java.io.InputStream;
-
-import java.io.IOException;
-import java.nio.file.*;
-
-import javafx.scene.control.Alert;
+import javafx.util.Duration;
 import ru.nsu.p2p.common.client.ClientSettings;
 import ru.nsu.p2p.common.client.ClientStatusSnapshot;
 import ru.nsu.p2p.common.client.ConnectionState;
 import ru.nsu.p2p.common.event.ClientEventListener;
 import ru.nsu.p2p.common.event.Subscription;
+import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.stream.StreamSnapshot;
 import ru.nsu.p2p.common.transfer.ShareSnapshot;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
+import ru.nsu.p2p.ui.api.ApiResponses;
+import ru.nsu.p2p.ui.api.ClientApis;
+import ru.nsu.p2p.ui.catalog.CatalogView;
+import ru.nsu.p2p.ui.downloads.DownloadsView;
+import ru.nsu.p2p.ui.files.MyFilesView;
+import ru.nsu.p2p.ui.files.SharedFilesService;
+import ru.nsu.p2p.ui.format.DataSizeFormatters;
+import ru.nsu.p2p.ui.settings.SettingsView;
+import ru.nsu.p2p.ui.stream.StreamView;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
-
-import javafx.scene.Parent;
-
-import ru.nsu.p2p.common.model.PeerAddress;
-import ru.nsu.p2p.ui.api.ApiResponses;
-import ru.nsu.p2p.ui.api.ClientApis;
-import ru.nsu.p2p.ui.files.MyFilesView;
-import ru.nsu.p2p.ui.catalog.CatalogView;
-import ru.nsu.p2p.ui.downloads.DownloadsView;
-import ru.nsu.p2p.ui.files.SharedFilesService;
-import ru.nsu.p2p.ui.format.DataSizeFormatters;
-import ru.nsu.p2p.ui.settings.SettingsView;
-import ru.nsu.p2p.ui.stream.StreamView;
-
-import javafx.animation.Animation;
-import javafx.animation.KeyFrame;
-import javafx.animation.Timeline;
-import javafx.util.Duration;
 
 // Stage - Окно
 // Scene - Содержимое окна
@@ -181,7 +178,8 @@ public final class P2pApplication extends Application {
         CatalogView catalogScreen = new CatalogView(apis.catalog());
 
         DownloadsView downloadsScreen = new DownloadsView(
-                apis.peerDownloads(), apis.transfers(), directories.downloads()
+                apis.transfers(),
+                directories.downloads()
         );
         Timeline timer = new Timeline(
                 new KeyFrame(

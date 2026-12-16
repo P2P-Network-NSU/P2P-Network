@@ -1,7 +1,6 @@
 package ru.nsu.p2p;
 
 import ru.nsu.p2p.client.core.P2PClientCore;
-import ru.nsu.p2p.client.download.Http3PeerDownloadApi;
 import ru.nsu.p2p.demo.DemoClient;
 import ru.nsu.p2p.demo.DemoMode;
 import ru.nsu.p2p.ui.P2pApplication;
@@ -20,7 +19,7 @@ public final class Main {
 
         if (demoMode.isPresent()) {
             try (var demo = new DemoClient(demoMode.get())) {
-                var apis = new ClientApis(demo, demo, demo, demo, demo, demo);
+                var apis = new ClientApis(demo, demo, demo, demo, demo);
                 P2pApplication.launchUi(args, apis, peerPort, true);
             }
             return;
@@ -28,8 +27,8 @@ public final class Main {
 
         P2PClientCore core = new P2PClientCore();
 
-        try (var downloads = new Http3PeerDownloadApi()) {
-            var apis = new ClientApis(core, core, core, core, core, downloads);
+        try {
+            var apis = new ClientApis(core, core, core, core, core);
             P2pApplication.launchUi(args, apis, peerPort, false);
         } finally {
             core.shutdown().toCompletableFuture().join();
