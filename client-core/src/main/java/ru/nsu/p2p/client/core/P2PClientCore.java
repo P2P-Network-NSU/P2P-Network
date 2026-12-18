@@ -529,12 +529,12 @@ public final class P2PClientCore implements
 
     @Override
     public CompletionStage<TransferSnapshot> pause(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.pause ещё не реализован");
+        return withDownloads(downloads -> downloads.pause(transferId));
     }
 
     @Override
     public CompletionStage<TransferSnapshot> resume(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.resume ещё не реализован");
+        return withDownloads(downloads -> downloads.resume(transferId));
     }
 
     @Override
