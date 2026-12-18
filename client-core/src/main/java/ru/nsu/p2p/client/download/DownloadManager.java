@@ -102,7 +102,11 @@ public final class DownloadManager implements DownloadService {
 
                 TransferSnapshot queued = session.snapshot();
                 try {
-                    downloadExecutor.execute(() -> runDownload(session, request.fileId()));
+                    DownloadAttempt attempt = new DownloadAttempt(
+                        current -> runDownload(session, request.fileId(), current)
+                    );
+
+                    downloadExecutor.execute(attempt);
                 } catch (RejectedExecutionException e) {
                     var failure = new OperationError(
                         ErrorCode.INVALID_STATE,
@@ -116,15 +120,28 @@ public final class DownloadManager implements DownloadService {
             }, fileExecutor);
     }
 
-    private void runDownload(DownloadSession session, String fileId) {
+    private void runDownload(
+        DownloadSession session,
+        String fileId,
+        DownloadAttempt attempt
+    ) {
         try {
-            var sources = DownloadAwait.await(
-                tracker.getPeers(fileId),
+            var sources = attempt.awaitNetwork(
+                () -> tracker.getPeers(fileId),
                 "Ожидание списка пиров прервано"
             );
-            downloader.download(session, sources.peers(), fileId);
+
+            downloader.download(
+                session,
+                sources.peers(),
+                fileId,
+                attempt
+            );
         } catch (CompletionException e) {
-            recordFailure(session, e.getCause() == null ? e : e.getCause());
+            recordFailure(
+                session,
+                e.getCause() == null ? e : e.getCause()
+            );
         } catch (RuntimeException e) {
             recordFailure(session, e);
         }
