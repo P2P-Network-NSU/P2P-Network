@@ -26,7 +26,9 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
@@ -947,5 +949,107 @@ class DownloadManagerTest {
 
         verify(fixture.tracker()).getPeers(anyString());
         verifyNoInteractions(fixture.transfer());
+    }
+
+    @Test
+    void retryRejectedDuringShutdownDoesNotFailSession()
+        throws Exception {
+
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var submissionStarted = new CountDownLatch(1);
+        var allowRejection = new CountDownLatch(1);
+
+        Executor rejectingExecutor = task -> {
+            submissionStarted.countDown();
+
+            try {
+                if (!allowRejection.await(5, TimeUnit.SECONDS)) {
+                    throw new AssertionError(
+                        "Тест не разрешил отклонение задачи"
+                    );
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+
+            throw new RejectedExecutionException(
+                "Исполнитель остановлен"
+            );
+        };
+
+        var manager = new DownloadManager(
+            tracker,
+            factory,
+            Runnable::run,
+            transfer,
+            rejectingExecutor
+        );
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        var session = new DownloadSession(
+            "transfer-1",
+            manifest,
+            assembler
+        );
+
+        session.waitingForPeers();
+        manager.register(session);
+
+        var waiting = session.snapshot();
+
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            var retry = workers.submit(
+                manager::retryWaitingDownloads
+            );
+
+            try {
+                assertTrue(
+                    submissionStarted.await(3, TimeUnit.SECONDS),
+                    "Менеджер не передал попытку исполнителю"
+                );
+
+                assertEquals(
+                    TransferState.QUEUED,
+                    session.snapshot().state()
+                );
+
+                manager.stopAcceptingDownloads();
+
+            } finally {
+                allowRejection.countDown();
+            }
+
+            retry.get(3, TimeUnit.SECONDS);
+        }
+
+        var snapshot = session.snapshot();
+
+        assertFalse(snapshot.state() == TransferState.FAILED);
+        assertNull(snapshot.lastError());
+
+        assertEquals(
+            waiting.verifiedBytes(),
+            snapshot.verifiedBytes()
+        );
+
+        verifyNoInteractions(tracker, transfer);
+
+        // Повторный запуск после остановки запрещён.
+        manager.retryWaitingDownloads();
+
+        assertEquals(snapshot, session.snapshot());
     }
 }
