@@ -76,23 +76,31 @@ public final class P2pApplication extends Application {
     private static final double TRACKER_DOT_RADIUS = 5;
 
     private static ClientApis apis;
-    private static int peerPort;
+    private static PeerAddress trackerAddress;
+    private static PeerAddress myAddress;
     private static boolean demoMode;
 
     /**
      * Запускает графический интерфейс с переданными реализациями API.
      *
-     * @param args     аргументы командной строки
-     * @param apis     набор интерфейсов клиентского ядра
-     * @param peerPort порт локального пира
-     * @param demoMode признак запуска в демонстрационном режиме
+     * @param args           аргументы командной строки
+     * @param apis           набор интерфейсов клиентского ядра
+     * @param trackerAddress адрес трекера
+     * @param myAddress      адрес локального пира
+     * @param demoMode       признак запуска в демонстрационном режиме
      */
     public static void launchUi(
-            String[] args, ClientApis apis, int peerPort, boolean demoMode
+            String[] args,
+            ClientApis apis,
+            PeerAddress trackerAddress,
+            PeerAddress myAddress,
+            boolean demoMode
     ) {
         P2pApplication.apis = apis;
-        P2pApplication.peerPort = peerPort;
+        P2pApplication.trackerAddress = trackerAddress;
+        P2pApplication.myAddress = myAddress;
         P2pApplication.demoMode = demoMode;
+
         Application.launch(P2pApplication.class, args);
     }
 
@@ -127,15 +135,6 @@ public final class P2pApplication extends Application {
         ClientDirectories directories;
 
         try {
-            PeerAddress trackerAddress = new PeerAddress(
-                    args.getOrDefault("trackerHost", "localhost"),
-                    readPort(args.getOrDefault("trackerPort", "45500"), "trackerPort")
-            );
-            PeerAddress myAddress = new PeerAddress(
-                    args.getOrDefault("peerHost", "localhost"),
-                    peerPort
-            );
-
             Path clientDirectory = Path.of(System.getProperty("user.home"), ".p2p-client-NSU");
 
             String profile = args.get("profile");
@@ -391,21 +390,6 @@ public final class P2pApplication extends Application {
         );
     }
 
-    private static int readPort(String value, String argumentName) {
-        try {
-            int port = Integer.parseInt(value);
-            if (port >= 1 && port <= 65535) {
-                return port;
-            }
-        } catch (NumberFormatException ignored) {
-            // Для текста и числа вне диапазона показываем одну подсказку.
-        }
-
-        throw new IllegalArgumentException(
-                "--" + argumentName + " должен быть целым числом от 1 до 65535"
-        );
-    }
-
     private static String loadOrCreatePeerId(Path settingsDirectory) throws IOException {
         Path idFile = settingsDirectory.resolve("peer-id.txt");
 
@@ -545,7 +529,6 @@ public final class P2pApplication extends Application {
         trackerStatusDot = new Circle(TRACKER_DOT_RADIUS);
         trackerStatusDot.getStyleClass().add("tracker-dot");
 
-        PeerAddress myAddress = settings.advertisedPeerAddress();
         ipAddressLabel = new Label(
                 demoMode ? "Сеть отключена" : "Мой адрес: " + myAddress.host() + ":" + myAddress.port()
         );
