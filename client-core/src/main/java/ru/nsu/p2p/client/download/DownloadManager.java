@@ -98,24 +98,16 @@ public final class DownloadManager implements DownloadService {
                 DownloadSession session = prepareSession(
                     request.fileId(), manifest, destination
                 );
-                register(session);
+
+                DownloadAttempt attempt = prepareAttempt(
+                    session, request.fileId()
+                );
 
                 TransferSnapshot queued = session.snapshot();
-                try {
-                    DownloadAttempt attempt = new DownloadAttempt(
-                        current -> runDownload(session, request.fileId(), current)
-                    );
 
-                    downloadExecutor.execute(attempt);
-                } catch (RejectedExecutionException e) {
-                    var failure = new OperationError(
-                        ErrorCode.INVALID_STATE,
-                        "Исполнитель загрузок уже остановлен",
-                        false
-                    );
-                    session.fail(failure);
-                    throw new ClientOperationException(failure, e);
-                }
+                register(session);
+                executeAttempt(session, attempt);
+
                 return queued;
             }, fileExecutor);
     }
@@ -142,6 +134,13 @@ public final class DownloadManager implements DownloadService {
                 session,
                 e.getCause() == null ? e : e.getCause()
             );
+        } catch (ClientOperationException e) {
+            if (attempt.isStopRequested()
+                && e.getError().code() == ErrorCode.CANCELED) {
+                return;
+            }
+
+            recordFailure(session, e);
         } catch (RuntimeException e) {
             recordFailure(session, e);
         }
@@ -333,6 +332,44 @@ public final class DownloadManager implements DownloadService {
         }
 
         return pending;
+    }
+
+    private DownloadAttempt prepareAttempt(
+        DownloadSession session,
+        String fileId
+    ) {
+        DownloadAttempt attempt = new DownloadAttempt(
+            current -> runDownload(session, fileId, current)
+        );
+
+        session.attachAttempt(attempt);
+
+        attempt.finished().whenComplete((ignored, failure) ->
+            session.detachAttempt(attempt)
+        );
+
+        return attempt;
+    }
+
+    private void executeAttempt(
+        DownloadSession session,
+        DownloadAttempt attempt
+    ) {
+        try {
+            downloadExecutor.execute(attempt);
+        } catch (RejectedExecutionException e) {
+            attempt.requestStop();
+
+            var failure = new OperationError(
+                ErrorCode.INVALID_STATE,
+                "Исполнитель загрузок уже остановлен",
+                false
+            );
+
+            session.fail(failure);
+
+            throw new ClientOperationException(failure, e);
+        }
     }
 
     private static ClientOperationException startCanceled() {
