@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
@@ -57,7 +58,7 @@ class DownloadAttemptTest {
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var result = workers.submit(() -> {
                 entered.countDown();
-                return attempt.awaitNetwork(reply, "Ожидание чанка прервано");
+                return attempt.awaitNetwork(() -> reply, "Ожидание чанка прервано");
             });
 
             try {
@@ -80,5 +81,23 @@ class DownloadAttemptTest {
                 reply.cancel(true);
             }
         }
+    }
+
+    @Test
+    void stoppedAttemptDoesNotStartANetworkRequest() {
+        var attempt = new DownloadAttempt(() -> {});
+        var requestCount = new AtomicInteger();
+
+        attempt.requestStop();
+
+        var failure = assertThrows(ClientOperationException.class, () ->
+            attempt.awaitNetwork(() -> {
+                requestCount.incrementAndGet();
+                return CompletableFuture.completedFuture(new byte[] {1, 2, 3});
+            }, "Ожидание чанка прервано")
+        );
+
+        assertEquals(ErrorCode.CANCELED, failure.getError().code());
+        assertEquals(0, requestCount.get());
     }
 }

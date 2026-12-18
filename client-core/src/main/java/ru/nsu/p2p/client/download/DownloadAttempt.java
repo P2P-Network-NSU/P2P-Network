@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.download;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
@@ -45,18 +46,30 @@ final class DownloadAttempt implements Runnable {
         }
     }
 
-    <T> T awaitNetwork(CompletionStage<T> operation, String interruptedMessage) {
-        var wait = operation.toCompletableFuture().copy();
+    <T> T awaitNetwork(
+        Supplier<CompletionStage<T>> startRequest,
+        String interruptedMessage
+    ) {
+        CompletableFuture<T> response;
+        CompletableFuture<T> wait;
 
         synchronized (this) {
             if (stopRequested) {
                 throw stopped();
             }
+
+            response = startRequest.get().toCompletableFuture();
+            wait = response.copy();
             pendingWait = wait;
         }
 
         try {
             return DownloadAwait.await(wait, interruptedMessage);
+        } catch (ClientOperationException e) {
+            if (e.getCause() instanceof InterruptedException) {
+                response.cancel(true);
+            }
+            throw e;
         } finally {
             synchronized (this) {
                 pendingWait = null;
