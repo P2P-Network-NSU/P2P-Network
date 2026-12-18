@@ -1,6 +1,8 @@
 package ru.nsu.p2p.client.download;
 
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 import ru.nsu.p2p.client.file.ChunkAssembler;
 import ru.nsu.p2p.common.error.OperationError;
@@ -22,6 +24,7 @@ final class DownloadSession implements AutoCloseable {
     private Path localPath;
     private OperationError lastError;
     private DownloadAttempt currentAttempt;
+    private CompletableFuture<TransferSnapshot> pendingPause;
 
     DownloadSession(String transferId, FileManifest manifest, ChunkAssembler assembler) {
         if (assembler == null || transferId == null || transferId.isBlank() || manifest == null) {
@@ -221,10 +224,69 @@ final class DownloadSession implements AutoCloseable {
         currentAttempt = attempt;
     }
 
-    synchronized void detachAttempt(DownloadAttempt attempt) {
-        if (currentAttempt == attempt) {
+    void detachAttempt(DownloadAttempt attempt) {
+        CompletableFuture<TransferSnapshot> pauseResult;
+        TransferSnapshot pausedSnapshot = null;
+        RuntimeException pauseFailure = null;
+
+        synchronized (this) {
+            if (currentAttempt != attempt) {
+                return;
+            }
+
             currentAttempt = null;
+
+            pauseResult = pendingPause;
+            pendingPause = null;
+
+            if (pauseResult == null) {
+                return;
+            }
+
+            try {
+                pausedSnapshot = pause();
+            } catch (RuntimeException e) {
+                pauseFailure = e;
+            }
         }
+
+        if (pauseFailure != null) {
+            pauseResult.completeExceptionally(pauseFailure);
+        } else {
+            pauseResult.complete(pausedSnapshot);
+        }
+    }
+
+    CompletionStage<TransferSnapshot> requestPause() {
+        DownloadAttempt attempt;
+        CompletableFuture<TransferSnapshot> result;
+
+        synchronized (this) {
+            if (pendingPause != null) {
+                return pendingPause.minimalCompletionStage();
+            }
+
+            if (currentAttempt == null) {
+                return CompletableFuture.completedFuture(pause());
+            }
+
+            if (state == TransferState.VERIFYING
+                || state == TransferState.COMPLETED
+                || state == TransferState.FAILED
+                || state == TransferState.CANCELLED) {
+                throw ClientOperationExceptions.createInvalidStateException(
+                    "Нельзя приостановить загрузку в состоянии " + state
+                );
+            }
+
+            attempt = currentAttempt;
+            result = new CompletableFuture<>();
+            pendingPause = result;
+        }
+
+        attempt.requestStop();
+
+        return result.minimalCompletionStage();
     }
 
     String transferId() {
