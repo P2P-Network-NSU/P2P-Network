@@ -8,6 +8,19 @@ import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
 
+
+/**
+ * Представляет одну попытку скачивания в рамках существующей
+ * сессии загрузки.
+ *
+ * <p>Управляет выполнением фоновой задачи, ожиданием сетевых
+ * операций и обработкой запроса на остановку.
+ *
+ * <p>Остановка попытки прекращает ожидание сетевого результата,
+ * не требуя немедленного завершения транспортной операции.
+ *
+ * <p>Каждый экземпляр предназначен для однократного выполнения.
+ */
 final class DownloadAttempt implements Runnable {
 
     private final CompletableFuture<Void> finished = new CompletableFuture<>();

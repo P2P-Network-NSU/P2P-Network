@@ -7,7 +7,20 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import ru.nsu.p2p.client.error.ClientOperationExceptions;
 
-
+/**
+ * Периодически инициирует проверку загрузок, ожидающих
+ * появления доступных источников.
+ *
+ * <p>Использует собственный однопоточный планировщик
+ * с фиксированной задержкой между завершением предыдущей
+ * проверки и началом следующей.
+ *
+ * <p>Ошибка отдельной проверки регистрируется в журнале
+ * и не прекращает последующие запуски.
+ *
+ * <p>Владеет внутренним исполнителем и требует закрытия
+ * при завершении работы ядра.
+ */
 public final class DownloadRetryScheduler implements AutoCloseable {
 
     private static final System.Logger LOGGER =

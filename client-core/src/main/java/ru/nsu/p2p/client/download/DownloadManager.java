@@ -27,6 +27,20 @@ import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.common.transfer.TransferState;
 
+/**
+ * Управляет сессиями загрузок и организует выполнение
+ * попыток скачивания.
+ *
+ * <p>Получает манифесты и списки источников через трекер,
+ * создаёт сессии и передаёт задачи скачивания исполнителю.
+ *
+ * <p>Поддерживает пользовательскую приостановку, возобновление
+ * и повторный запуск загрузок, ожидающих доступных источников.
+ *
+ * <p>При завершении работы ядра прекращает приём новых загрузок
+ * и попыток. Освобождение переданных исполнителей и сетевых
+ * зависимостей выполняется владельцем менеджера.
+ */
 public final class DownloadManager implements DownloadService {
 
     private final Object preparationLock = new Object();
