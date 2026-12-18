@@ -815,4 +815,137 @@ class DownloadManagerTest {
 
         assertTrue(tasks.isEmpty());
     }
+
+    private record WaitingDownload(
+        DownloadManager manager,
+        String transferId,
+        TrackerGateway tracker,
+        PeerTransfer transfer,
+        ArrayDeque<Runnable> tasks
+    ) {}
+
+    private WaitingDownload createWaitingDownload(Path downloads)
+        throws IOException {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var tasks = new ArrayDeque<Runnable>();
+
+        var manager = new DownloadManager(
+            tracker,
+            factory,
+            Runnable::run,
+            transfer,
+            tasks::addLast
+        );
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        when(tracker.getManifest(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(factory.create(manifest, downloads))
+            .thenReturn(assembler);
+
+        when(tracker.getPeers(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(manifest.fileId(), List.of())
+            ));
+
+        var request = new DownloadRequest(
+            manifest.fileId(),
+            downloads.toString()
+        );
+
+        var started = manager.start(request)
+            .toCompletableFuture()
+            .join();
+
+        tasks.removeFirst().run();
+
+        var waiting = manager.get(started.transferId())
+            .toCompletableFuture()
+            .join();
+
+        assertEquals(
+            TransferState.WAITING_FOR_PEERS,
+            waiting.state()
+        );
+
+        return new WaitingDownload(
+            manager,
+            started.transferId(),
+            tracker,
+            transfer,
+            tasks
+        );
+    }
+
+    @Test
+    void retryDoesNotRestartManuallyPausedDownload(
+        @TempDir Path downloads
+    ) throws IOException {
+        var fixture = createWaitingDownload(downloads);
+
+        var manager = fixture.manager();
+        var transferId = fixture.transferId();
+
+        var paused = manager.pause(transferId)
+            .toCompletableFuture()
+            .join();
+
+        assertEquals(TransferState.PAUSED, paused.state());
+
+        manager.retryWaitingDownloads();
+        manager.retryWaitingDownloads();
+
+        assertTrue(fixture.tasks().isEmpty());
+
+        var current = manager.get(transferId)
+            .toCompletableFuture()
+            .join();
+
+        assertEquals(paused, current);
+
+        verify(fixture.tracker()).getPeers(anyString());
+        verifyNoInteractions(fixture.transfer());
+    }
+
+    @Test
+    void retryDoesNotScheduleAttemptsAfterShutdownStarted(
+        @TempDir Path downloads
+    ) throws IOException {
+        var fixture = createWaitingDownload(downloads);
+
+        var manager = fixture.manager();
+        var transferId = fixture.transferId();
+
+        var waiting = manager.get(transferId)
+            .toCompletableFuture()
+            .join();
+
+        manager.stopAcceptingDownloads();
+
+        manager.retryWaitingDownloads();
+
+        assertTrue(fixture.tasks().isEmpty());
+
+        var current = manager.get(transferId)
+            .toCompletableFuture()
+            .join();
+
+        assertEquals(waiting, current);
+
+        verify(fixture.tracker()).getPeers(anyString());
+        verifyNoInteractions(fixture.transfer());
+    }
 }
