@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -190,5 +191,41 @@ class DownloadSessionTest {
 
             assertArrayEquals(content, Files.readAllBytes(saved));
         }
+    }
+
+    @Test
+    void pausingWhileWaitingPreservesProgressAndIsIdempotent() {
+        var assembler = mock(ChunkAssembler.class);
+        byte[] firstChunk = new byte[ProtocolRules.CHUNK_SIZE_BYTES];
+
+        var manifest = new FileManifest(
+            "file-1", "book.bin", (long) firstChunk.length + 3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0", "hash-1"), "application/octet-stream"
+        );
+        var session = new DownloadSession("transfer-1", manifest, assembler);
+        var peer = new PeerInfo(
+            "peer-a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH
+        );
+        when(assembler.acceptChunk(0, firstChunk)).thenReturn(true);
+
+        session.downloadingFrom(peer);
+        session.acceptChunk(0, firstChunk);
+        session.waitingForPeers();
+        var waiting = session.snapshot();
+
+        var paused = session.pause();
+
+        assertEquals(TransferState.PAUSED, paused.state());
+        assertEquals(waiting.transferId(), paused.transferId());
+        assertEquals(waiting.verifiedBytes(), paused.verifiedBytes());
+        assertEquals(1, session.nextChunkIndex());
+        assertEquals(waiting.revision() + 1, paused.revision());
+        assertNull(paused.activePeer());
+        assertNull(paused.lastError());
+
+        assertEquals(paused, session.pause());
+        verify(assembler, never()).cancel();
+        verify(assembler, never()).close();
     }
 }

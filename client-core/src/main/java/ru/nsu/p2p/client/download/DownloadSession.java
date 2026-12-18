@@ -164,6 +164,24 @@ final class DownloadSession implements AutoCloseable {
         revision++;
     }
 
+    synchronized TransferSnapshot pause() {
+        if (state == TransferState.PAUSED) {
+            return snapshot();
+        }
+
+        switch (state) {
+            case QUEUED, DOWNLOADING, WAITING_FOR_PEERS, SWITCHING_PEER -> {
+                activePeer = null;
+                state = TransferState.PAUSED;
+                revision++;
+                return snapshot();
+            }
+            default -> throw ClientOperationExceptions.createInvalidStateException(
+                "Нельзя приостановить загрузку в состоянии " + state
+            );
+        }
+    }
+
     String transferId() {
         return transferId;
     }
