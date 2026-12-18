@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -274,6 +276,162 @@ class DownloadManagerTest {
         assertEquals(
             Set.of(firstError, secondError),
             Set.of(thrown, thrown.getSuppressed()[0])
+        );
+    }
+
+    @Test
+    void pauseStopsActiveDownloadAndIgnoresLateChunk(
+        @TempDir Path downloads
+    ) throws Exception {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        var peer = new PeerInfo(
+            "peer-a",
+            new PeerAddress("127.0.0.1", 6881),
+            Instant.EPOCH
+        );
+
+        var requestSent = new CountDownLatch(1);
+        var pendingChunk = new CompletableFuture<byte[]>();
+
+        when(tracker.getManifest(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(factory.create(manifest, downloads))
+            .thenReturn(assembler);
+
+        when(tracker.getPeers(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(manifest.fileId(), List.of(peer))
+            ));
+
+        when(transfer.requestChunk(peer, manifest.fileId(), 0))
+            .thenAnswer(call -> {
+                requestSent.countDown();
+                return pendingChunk;
+            });
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var manager = new DownloadManager(
+                tracker,
+                factory,
+                Runnable::run,
+                transfer,
+                workers
+            );
+
+            try {
+                var request = new DownloadRequest(
+                    manifest.fileId(),
+                    downloads.toString()
+                );
+
+                var queued = manager.start(request)
+                    .toCompletableFuture()
+                    .get(2, TimeUnit.SECONDS);
+
+                assertTrue(requestSent.await(2, TimeUnit.SECONDS));
+
+                var paused = manager.pause(queued.transferId())
+                    .toCompletableFuture()
+                    .get(2, TimeUnit.SECONDS);
+
+                assertEquals(TransferState.PAUSED, paused.state());
+                assertEquals(queued.transferId(), paused.transferId());
+                assertEquals(0L, paused.verifiedBytes());
+                assertNull(paused.activePeer());
+                assertNull(paused.lastError());
+
+                // Пир ответил уже после подтверждения паузы.
+                pendingChunk.complete(new byte[] {1, 2, 3});
+
+                var current = manager.get(queued.transferId())
+                    .toCompletableFuture()
+                    .join();
+
+                assertEquals(paused, current);
+
+                verify(assembler, never())
+                    .acceptChunk(anyInt(), any(byte[].class));
+
+                verify(assembler, never()).finish();
+                verify(assembler, never()).close();
+                verify(assembler, never()).cancel();
+
+            } finally {
+                pendingChunk.cancel(true);
+                workers.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void pauseBeforeExecutionPreventsNetworkRequests(
+        @TempDir Path downloads
+    ) throws Exception {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var tasks = new ArrayDeque<Runnable>();
+
+        var manager = new DownloadManager(
+            tracker,
+            factory,
+            Runnable::run,
+            transfer,
+            tasks::addLast
+        );
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        when(tracker.getManifest(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(factory.create(manifest, downloads))
+            .thenReturn(assembler);
+
+        var queued = manager.start(
+            new DownloadRequest(manifest.fileId(), downloads.toString())
+        ).toCompletableFuture().join();
+
+        assertEquals(1, tasks.size());
+
+        var paused = manager.pause(queued.transferId())
+            .toCompletableFuture()
+            .get(2, TimeUnit.SECONDS);
+
+        assertEquals(TransferState.PAUSED, paused.state());
+
+        // Исполнитель добрался до уже остановленной задачи.
+        tasks.removeFirst().run();
+
+        verify(tracker, never()).getPeers(anyString());
+        verifyNoInteractions(transfer);
+
+        assertEquals(
+            paused,
+            manager.get(queued.transferId()).toCompletableFuture().join()
         );
     }
 }

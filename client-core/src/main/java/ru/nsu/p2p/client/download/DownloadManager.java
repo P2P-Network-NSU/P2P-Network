@@ -205,9 +205,11 @@ public final class DownloadManager implements DownloadService {
 
     @Override
     public CompletionStage<TransferSnapshot> pause(String transferId) {
-        return CompletableFuture.failedFuture(
-            new UnsupportedOperationException("pause ещё не реализован")
-        );
+        try {
+            return requireSession(transferId).requestPause();
+        } catch (ClientOperationException e) {
+            return CompletableFuture.failedFuture(e);
+        }
     }
 
     @Override
@@ -227,28 +229,13 @@ public final class DownloadManager implements DownloadService {
 
     @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {
-        if (transferId == null || transferId.isBlank()) {
-            return CompletableFuture.failedFuture(
-                ClientOperationExceptions.createInvalidArgumentException(
-                    "Не указан идентификатор загрузки"
-                )
+        try {
+            return CompletableFuture.completedFuture(
+                requireSession(transferId).snapshot()
             );
+        } catch (ClientOperationException e) {
+            return CompletableFuture.failedFuture(e);
         }
-
-        var session = sessions.get(transferId);
-        if (session == null) {
-            var error = new OperationError(
-                ErrorCode.NOT_FOUND,
-                "Загрузка не найдена: " + transferId,
-                false
-            );
-            return CompletableFuture.failedFuture(new ClientOperationException(error));
-        }
-
-        return CompletableFuture.supplyAsync(
-                session::snapshot,
-                fileExecutor
-        );
     }
 
 
@@ -370,6 +357,28 @@ public final class DownloadManager implements DownloadService {
 
             throw new ClientOperationException(failure, e);
         }
+    }
+
+    private DownloadSession requireSession(String transferId) {
+        if (transferId == null || transferId.isBlank()) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Не указан идентификатор загрузки"
+            );
+        }
+
+        DownloadSession session = sessions.get(transferId);
+
+        if (session == null) {
+            throw new ClientOperationException(
+                new OperationError(
+                    ErrorCode.NOT_FOUND,
+                    "Загрузка не найдена: " + transferId,
+                    false
+                )
+            );
+        }
+
+        return session;
     }
 
     private static ClientOperationException startCanceled() {
