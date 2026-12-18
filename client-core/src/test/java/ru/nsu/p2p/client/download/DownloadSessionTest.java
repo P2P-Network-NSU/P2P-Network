@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import ru.nsu.p2p.client.file.ChunkAssembler;
@@ -472,5 +473,66 @@ class DownloadSessionTest {
 
         assertEquals(TransferState.FAILED, snapshot.state());
         assertEquals(error, snapshot.lastError());
+    }
+
+    @Test
+    void completionWinsWhenPauseIsRequestedAfterLastChunk()
+        throws Exception {
+
+        var assembler = mock(ChunkAssembler.class);
+
+        byte[] content = {10, 20, 30};
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            content.length,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        var session = new DownloadSession(
+            "transfer-1",
+            manifest,
+            assembler
+        );
+
+        var attempt = new DownloadAttempt(ignored -> {});
+
+        var peer = new PeerInfo(
+            "peer-a",
+            new PeerAddress("127.0.0.1", 6881),
+            Instant.EPOCH
+        );
+
+        Path savedFile = Path.of("downloads", "book.bin");
+
+        when(assembler.acceptChunk(0, content))
+            .thenReturn(true);
+
+        when(assembler.finish())
+            .thenReturn(savedFile);
+
+        session.attachAttempt(attempt);
+        session.downloadingFrom(peer);
+        session.acceptChunk(0, content);
+
+        // Пользователь запросил паузу после записи последнего чанка.
+        var pauseResult = session.requestPause()
+            .toCompletableFuture();
+
+        // Рабочий поток успел завершить сборку.
+        session.finish();
+
+        // Имитируем завершение попытки менеджером.
+        session.detachAttempt(attempt);
+
+        var result = pauseResult.get(2, TimeUnit.SECONDS);
+
+        assertEquals(TransferState.COMPLETED, result.state());
+        assertEquals(savedFile, result.localPath());
+        assertEquals(content.length, result.verifiedBytes());
+        assertEquals(session.snapshot(), result);
     }
 }

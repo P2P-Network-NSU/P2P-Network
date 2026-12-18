@@ -294,7 +294,7 @@ final class DownloadSession implements AutoCloseable {
             }
 
             try {
-                pausedSnapshot = pause();
+                pausedSnapshot = resolvePendingPause();
             } catch (RuntimeException e) {
                 pauseFailure = e;
             }
@@ -305,6 +305,14 @@ final class DownloadSession implements AutoCloseable {
         } else {
             pauseResult.complete(pausedSnapshot);
         }
+    }
+
+    private TransferSnapshot resolvePendingPause() {
+        if (state == TransferState.COMPLETED) {
+            return snapshot();
+        }
+
+        return pause();
     }
 
     CompletionStage<TransferSnapshot> requestPause() {
