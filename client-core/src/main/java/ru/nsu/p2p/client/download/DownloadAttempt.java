@@ -2,6 +2,7 @@ package ru.nsu.p2p.client.download;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import ru.nsu.p2p.common.error.ClientOperationException;
 import ru.nsu.p2p.common.error.ErrorCode;
@@ -9,19 +10,19 @@ import ru.nsu.p2p.common.error.OperationError;
 
 final class DownloadAttempt implements Runnable {
 
-    private final Runnable action;
     private final CompletableFuture<Void> finished = new CompletableFuture<>();
     private boolean stopRequested;
     private CompletableFuture<?> pendingWait;
+    private final Consumer<DownloadAttempt> action;
 
-    DownloadAttempt(Runnable action) {
+    DownloadAttempt(Consumer<DownloadAttempt> action) {
         this.action = action;
     }
 
     @Override
     public void run() {
         try {
-            action.run();
+            action.accept(this);
             finished.complete(null);
         } catch (RuntimeException | Error failure) {
             finished.completeExceptionally(failure);

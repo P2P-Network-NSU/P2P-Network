@@ -23,7 +23,7 @@ class DownloadAttemptTest {
         var entered = new CountDownLatch(1);
         var allowReturn = new CountDownLatch(1);
 
-        var attempt = new DownloadAttempt(() -> {
+        var attempt = new DownloadAttempt(ignored -> {
             entered.countDown();
             try {
                 allowReturn.await();
@@ -53,7 +53,7 @@ class DownloadAttemptTest {
     void stopReleasesNetworkWaitAndLateReplyCannotRestartIt() throws Exception {
         var reply = new CompletableFuture<byte[]>();
         var entered = new CountDownLatch(1);
-        var attempt = new DownloadAttempt(() -> {});
+        var attempt = new DownloadAttempt(ignored -> {});
 
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var result = workers.submit(() -> {
@@ -85,7 +85,7 @@ class DownloadAttemptTest {
 
     @Test
     void stoppedAttemptDoesNotStartANetworkRequest() {
-        var attempt = new DownloadAttempt(() -> {});
+        var attempt = new DownloadAttempt(ignored -> {});
         var requestCount = new AtomicInteger();
 
         attempt.requestStop();
