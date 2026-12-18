@@ -38,6 +38,10 @@ final class DownloadSession implements AutoCloseable {
         this.manifest = manifest;
     }
 
+    String fileId() {
+        return manifest.fileId();
+    }
+
     @Override
     public synchronized void close() {
         assembler.close();
@@ -186,19 +190,34 @@ final class DownloadSession implements AutoCloseable {
         }
     }
 
-    synchronized boolean queueForResume() {
-        if (state == TransferState.QUEUED || state == TransferState.DOWNLOADING) {
+    synchronized boolean queueForResume(DownloadAttempt attempt) {
+        if (attempt == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Не указана попытка загрузки"
+            );
+        }
+
+        if (pendingPause != null) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Приостановка загрузки ещё не завершена"
+            );
+        }
+
+        if (state == TransferState.QUEUED
+            || state == TransferState.DOWNLOADING) {
             return false;
         }
 
-        if (state != TransferState.PAUSED) {
+        if (state != TransferState.PAUSED || currentAttempt != null) {
             throw ClientOperationExceptions.createInvalidStateException(
                 "Нельзя возобновить загрузку в состоянии " + state
             );
         }
 
+        currentAttempt = attempt;
         state = TransferState.QUEUED;
         revision++;
+
         return true;
     }
 

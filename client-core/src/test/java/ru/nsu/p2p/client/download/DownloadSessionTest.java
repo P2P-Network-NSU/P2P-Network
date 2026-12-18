@@ -249,7 +249,9 @@ class DownloadSessionTest {
         session.acceptChunk(0, firstChunk);
         var paused = session.pause();
 
-        assertTrue(session.queueForResume());
+        assertTrue(session.queueForResume(
+            new DownloadAttempt(ignored -> {})
+        ));
 
         var queued = session.snapshot();
         assertEquals(TransferState.QUEUED, queued.state());
@@ -259,7 +261,9 @@ class DownloadSessionTest {
         assertEquals(1, session.nextChunkIndex());
         assertNull(queued.activePeer());
 
-        assertFalse(session.queueForResume());
+        assertFalse(session.queueForResume(
+            new DownloadAttempt(ignored -> {})
+        ));
         assertEquals(queued, session.snapshot());
     }
 
