@@ -228,4 +228,37 @@ class DownloadSessionTest {
         verify(assembler, never()).cancel();
         verify(assembler, never()).close();
     }
+
+    @Test
+    void resumeQueuesPausedSessionOnceAndPreservesNextChunk() {
+        var assembler = mock(ChunkAssembler.class);
+        byte[] firstChunk = new byte[ProtocolRules.CHUNK_SIZE_BYTES];
+        var manifest = new FileManifest(
+            "file-1", "book.bin", (long) firstChunk.length + 3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0", "hash-1"), "application/octet-stream"
+        );
+        var session = new DownloadSession("transfer-1", manifest, assembler);
+        var peer = new PeerInfo(
+            "peer-a", new PeerAddress("127.0.0.1", 6881), Instant.EPOCH
+        );
+        when(assembler.acceptChunk(0, firstChunk)).thenReturn(true);
+
+        session.downloadingFrom(peer);
+        session.acceptChunk(0, firstChunk);
+        var paused = session.pause();
+
+        assertTrue(session.queueForResume());
+
+        var queued = session.snapshot();
+        assertEquals(TransferState.QUEUED, queued.state());
+        assertEquals(paused.revision() + 1, queued.revision());
+        assertEquals(paused.transferId(), queued.transferId());
+        assertEquals((long) firstChunk.length, queued.verifiedBytes());
+        assertEquals(1, session.nextChunkIndex());
+        assertNull(queued.activePeer());
+
+        assertFalse(session.queueForResume());
+        assertEquals(queued, session.snapshot());
+    }
 }

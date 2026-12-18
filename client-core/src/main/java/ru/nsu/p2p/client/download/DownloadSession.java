@@ -182,6 +182,22 @@ final class DownloadSession implements AutoCloseable {
         }
     }
 
+    synchronized boolean queueForResume() {
+        if (state == TransferState.QUEUED || state == TransferState.DOWNLOADING) {
+            return false;
+        }
+
+        if (state != TransferState.PAUSED) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Нельзя возобновить загрузку в состоянии " + state
+            );
+        }
+
+        state = TransferState.QUEUED;
+        revision++;
+        return true;
+    }
+
     String transferId() {
         return transferId;
     }
