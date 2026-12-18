@@ -99,9 +99,8 @@ public final class DownloadManager implements DownloadService {
                     request.fileId(), manifest, destination
                 );
 
-                DownloadAttempt attempt = prepareAttempt(
-                    session, request.fileId()
-                );
+                DownloadAttempt attempt = createAttempt(session);
+                session.attachAttempt(attempt);
 
                 TransferSnapshot queued = session.snapshot();
 
@@ -214,9 +213,31 @@ public final class DownloadManager implements DownloadService {
 
     @Override
     public CompletionStage<TransferSnapshot> resume(String transferId) {
-        return CompletableFuture.failedFuture(
-            new UnsupportedOperationException("resume ещё не реализован")
-        );
+        try {
+            DownloadSession session = requireSession(transferId);
+            DownloadAttempt attempt = createAttempt(session);
+
+            boolean queued;
+
+            synchronized (preparationLock) {
+                if (stopping) {
+                    throw startCanceled();
+                }
+
+                queued = session.queueForResume(attempt);
+            }
+
+            TransferSnapshot snapshot = session.snapshot();
+
+            if (queued) {
+                executeAttempt(session, attempt);
+            }
+
+            return CompletableFuture.completedFuture(snapshot);
+
+        } catch (ClientOperationException e) {
+            return CompletableFuture.failedFuture(e);
+        }
     }
 
     @Override
@@ -321,15 +342,14 @@ public final class DownloadManager implements DownloadService {
         return pending;
     }
 
-    private DownloadAttempt prepareAttempt(
-        DownloadSession session,
-        String fileId
-    ) {
+    private DownloadAttempt createAttempt(DownloadSession session) {
         DownloadAttempt attempt = new DownloadAttempt(
-            current -> runDownload(session, fileId, current)
+            current -> runDownload(
+                session,
+                session.fileId(),
+                current
+            )
         );
-
-        session.attachAttempt(attempt);
 
         attempt.finished().whenComplete((ignored, failure) ->
             session.detachAttempt(attempt)

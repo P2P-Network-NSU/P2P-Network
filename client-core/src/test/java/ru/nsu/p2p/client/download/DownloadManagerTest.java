@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -433,5 +434,164 @@ class DownloadManagerTest {
             paused,
             manager.get(queued.transferId()).toCompletableFuture().join()
         );
+    }
+
+    @Test
+    void resumeContinuesFromNextChunkWithFreshPeerList(
+        @TempDir Path downloads
+    ) throws Exception {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        byte[] firstChunk = new byte[ProtocolRules.CHUNK_SIZE_BYTES];
+        byte[] lastChunk = {10, 20, 30};
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            (long) firstChunk.length + lastChunk.length,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0", "hash-1"),
+            "application/octet-stream"
+        );
+
+        var firstPeer = new PeerInfo(
+            "peer-a",
+            new PeerAddress("127.0.0.1", 6881),
+            Instant.EPOCH
+        );
+
+        var secondPeer = new PeerInfo(
+            "peer-b",
+            new PeerAddress("127.0.0.1", 6882),
+            Instant.EPOCH
+        );
+
+        var pendingChunk = new CompletableFuture<byte[]>();
+        var secondChunkRequested = new CountDownLatch(1);
+        var complete = new AtomicBoolean(false);
+
+        Path savedFile = downloads.resolve("book.bin");
+
+        when(tracker.getManifest(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(factory.create(manifest, downloads))
+            .thenReturn(assembler);
+
+        when(tracker.getPeers(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(manifest.fileId(), List.of(firstPeer))
+            ))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(manifest.fileId(), List.of(secondPeer))
+            ));
+
+        when(transfer.requestChunk(firstPeer, manifest.fileId(), 0))
+            .thenReturn(CompletableFuture.completedFuture(firstChunk));
+
+        when(transfer.requestChunk(firstPeer, manifest.fileId(), 1))
+            .thenAnswer(call -> {
+                secondChunkRequested.countDown();
+                return pendingChunk;
+            });
+
+        when(transfer.requestChunk(secondPeer, manifest.fileId(), 1))
+            .thenReturn(CompletableFuture.completedFuture(lastChunk));
+
+        when(assembler.isComplete())
+            .thenAnswer(call -> complete.get());
+
+        when(assembler.acceptChunk(0, firstChunk))
+            .thenReturn(true);
+
+        when(assembler.acceptChunk(1, lastChunk))
+            .thenAnswer(call -> {
+                complete.set(true);
+                return true;
+            });
+
+        when(assembler.finish()).thenReturn(savedFile);
+
+        try (var workers = Executors.newSingleThreadExecutor()) {
+            var manager = new DownloadManager(
+                tracker,
+                factory,
+                Runnable::run,
+                transfer,
+                workers
+            );
+
+            try {
+                var request = new DownloadRequest(
+                    manifest.fileId(),
+                    downloads.toString()
+                );
+
+                var started = manager.start(request)
+                    .toCompletableFuture()
+                    .get(2, TimeUnit.SECONDS);
+
+                String transferId = started.transferId();
+
+                assertTrue(
+                    secondChunkRequested.await(2, TimeUnit.SECONDS)
+                );
+
+                var paused = manager.pause(transferId)
+                    .toCompletableFuture()
+                    .get(2, TimeUnit.SECONDS);
+
+                assertEquals(TransferState.PAUSED, paused.state());
+                assertEquals(firstChunk.length, paused.verifiedBytes());
+
+                var resumed = manager.resume(transferId)
+                    .toCompletableFuture()
+                    .get(2, TimeUnit.SECONDS);
+
+                assertEquals(TransferState.QUEUED, resumed.state());
+                assertEquals(transferId, resumed.transferId());
+                assertEquals(firstChunk.length, resumed.verifiedBytes());
+
+                // Дожидаемся завершения ранее поставленной задачи.
+                workers.submit(() -> {}).get(2, TimeUnit.SECONDS);
+
+                var completed = manager.get(transferId)
+                    .toCompletableFuture()
+                    .join();
+
+                assertEquals(TransferState.COMPLETED, completed.state());
+
+                assertEquals(
+                    manifest.sizeBytes(),
+                    completed.verifiedBytes()
+                );
+
+                assertEquals(savedFile, completed.localPath());
+
+                verify(tracker, times(1))
+                    .getManifest(manifest.fileId());
+
+                verify(tracker, times(2))
+                    .getPeers(manifest.fileId());
+
+                verify(factory, times(1))
+                    .create(manifest, downloads);
+
+                verify(transfer, never())
+                    .requestChunk(secondPeer, manifest.fileId(), 0);
+
+                verify(transfer, times(1))
+                    .requestChunk(secondPeer, manifest.fileId(), 1);
+
+                verify(assembler, times(1)).finish();
+
+            } finally {
+                pendingChunk.cancel(true);
+                workers.shutdownNow();
+            }
+        }
     }
 }
