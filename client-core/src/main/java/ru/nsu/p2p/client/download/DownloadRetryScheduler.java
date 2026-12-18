@@ -56,6 +56,15 @@ public final class DownloadRetryScheduler implements AutoCloseable {
         started = true;
     }
 
+    public synchronized void stop() {
+        if (closed) {
+            return;
+        }
+
+        closed = true;
+        scheduler.shutdown();
+    }
+
     private void retrySafely() {
         try {
             retryOperation.run();
@@ -80,14 +89,7 @@ public final class DownloadRetryScheduler implements AutoCloseable {
 
     @Override
     public void close() {
-        synchronized (this) {
-            if (closed) {
-                return;
-            }
-
-            closed = true;
-        }
-
+        stop();
         scheduler.close();
     }
 }
