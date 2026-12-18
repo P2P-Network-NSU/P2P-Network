@@ -1,6 +1,7 @@
 package ru.nsu.p2p.client.download;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -260,5 +261,79 @@ class DownloadSessionTest {
 
         assertFalse(session.queueForResume());
         assertEquals(queued, session.snapshot());
+    }
+
+    private DownloadSession createSession() {
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        return new DownloadSession(
+            "transfer-1",
+            manifest,
+            mock(ChunkAssembler.class)
+        );
+    }
+
+    @Test
+    void rejectsSecondActiveAttempt() {
+        var session = createSession();
+
+        var first = new DownloadAttempt(ignored -> {});
+        var second = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(first);
+
+        var failure = assertThrows(
+            ClientOperationException.class,
+            () -> session.attachAttempt(second)
+        );
+
+        assertEquals(
+            ErrorCode.INVALID_STATE,
+            failure.getError().code()
+        );
+    }
+
+    @Test
+    void allowsNewAttemptAfterPreviousIsDetached() {
+        var session = createSession();
+
+        var first = new DownloadAttempt(ignored -> {});
+        var second = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(first);
+        session.detachAttempt(first);
+
+        assertDoesNotThrow(() ->
+            session.attachAttempt(second)
+        );
+    }
+
+    @Test
+    void lateDetachDoesNotRemoveCurrentAttempt() {
+        var session = createSession();
+
+        var first = new DownloadAttempt(ignored -> {});
+        var second = new DownloadAttempt(ignored -> {});
+        var third = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(first);
+        session.detachAttempt(first);
+
+        session.attachAttempt(second);
+
+        // Запоздалое завершение первой попытки.
+        session.detachAttempt(first);
+
+        assertThrows(
+            ClientOperationException.class,
+            () -> session.attachAttempt(third)
+        );
     }
 }

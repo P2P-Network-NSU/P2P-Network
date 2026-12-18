@@ -21,6 +21,7 @@ final class DownloadSession implements AutoCloseable {
     private PeerInfo activePeer;
     private Path localPath;
     private OperationError lastError;
+    private DownloadAttempt currentAttempt;
 
     DownloadSession(String transferId, FileManifest manifest, ChunkAssembler assembler) {
         if (assembler == null || transferId == null || transferId.isBlank() || manifest == null) {
@@ -196,6 +197,34 @@ final class DownloadSession implements AutoCloseable {
         state = TransferState.QUEUED;
         revision++;
         return true;
+    }
+
+    synchronized void attachAttempt(DownloadAttempt attempt) {
+        if (attempt == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Не указана попытка загрузки"
+            );
+        }
+
+        if (currentAttempt != null) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "У загрузки уже есть активная попытка"
+            );
+        }
+
+        if (state != TransferState.QUEUED) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                "Нельзя запустить попытку в состоянии " + state
+            );
+        }
+
+        currentAttempt = attempt;
+    }
+
+    synchronized void detachAttempt(DownloadAttempt attempt) {
+        if (currentAttempt == attempt) {
+            currentAttempt = null;
+        }
     }
 
     String transferId() {
