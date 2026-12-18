@@ -302,6 +302,27 @@ public final class DownloadManager implements DownloadService {
         }
     }
 
+    public void retryWaitingDownloads() {
+        for (DownloadSession session : sessions.values()) {
+            if (session.snapshot().state()
+                == TransferState.WAITING_FOR_PEERS) {
+                retryWaitingDownload(session);
+            }
+        }
+    }
+
+    private void retryWaitingDownload(DownloadSession session) {
+        DownloadAttempt attempt = createAttempt(session);
+
+        synchronized (preparationLock) {
+            if (stopping || !session.tryQueueRetry(attempt)) {
+                return;
+            }
+        }
+
+        executeAttempt(session, attempt);
+    }
+
     void register(DownloadSession session) {
         var previous = sessions.putIfAbsent(session.transferId(), session);
         if (previous != null) {

@@ -692,4 +692,127 @@ class DownloadManagerTest {
         verify(tracker, never()).getPeers(anyString());
         verifyNoInteractions(transfer);
     }
+
+    @Test
+    void retryCompletesWaitingDownloadWhenPeerReturns(
+        @TempDir Path downloads
+    ) throws IOException {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var tasks = new ArrayDeque<Runnable>();
+
+        var manager = new DownloadManager(
+            tracker,
+            factory,
+            Runnable::run,
+            transfer,
+            tasks::addLast
+        );
+
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+
+        var manifest = new FileManifest(
+            fileId,
+            "book.bin",
+            content.length,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId),
+            "application/octet-stream"
+        );
+
+        var peer = new PeerInfo(
+            "peer-a",
+            new PeerAddress("127.0.0.1", 6881),
+            Instant.EPOCH
+        );
+
+        when(tracker.getManifest(fileId))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(factory.create(manifest, downloads))
+            .thenReturn(assembler);
+
+        when(tracker.getPeers(fileId))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(fileId, List.of())
+            ))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(fileId, List.of(peer))
+            ));
+
+        when(transfer.requestChunk(peer, fileId, 0))
+            .thenReturn(CompletableFuture.completedFuture(content));
+
+        var stored = new AtomicBoolean(false);
+
+        when(assembler.isComplete())
+            .thenAnswer(call -> stored.get());
+
+        when(assembler.acceptChunk(0, content))
+            .thenAnswer(call -> {
+                stored.set(true);
+                return true;
+            });
+
+        when(assembler.finish())
+            .thenReturn(downloads.resolve("book.bin"));
+
+        var request = new DownloadRequest(
+            fileId,
+            downloads.toString()
+        );
+
+        var started = manager.start(request)
+            .toCompletableFuture()
+            .join();
+
+        String transferId = started.transferId();
+
+        // Первая попытка. Пиров нет.
+        tasks.removeFirst().run();
+
+        var waiting = manager.get(transferId)
+            .toCompletableFuture()
+            .join();
+
+        assertEquals(
+            TransferState.WAITING_FOR_PEERS,
+            waiting.state()
+        );
+
+        assertTrue(tasks.isEmpty());
+        verifyNoInteractions(transfer);
+
+        // Имитируем два срабатывания планировщика.
+        manager.retryWaitingDownloads();
+        manager.retryWaitingDownloads();
+
+        assertEquals(1, tasks.size());
+
+        // Вторая попытка. Пир вернулся.
+        tasks.removeFirst().run();
+
+        var completed = manager.get(transferId)
+            .toCompletableFuture()
+            .join();
+
+        assertEquals(TransferState.COMPLETED, completed.state());
+        assertEquals(transferId, completed.transferId());
+        assertEquals(content.length, completed.verifiedBytes());
+
+        verify(tracker).getManifest(fileId);
+        verify(tracker, times(2)).getPeers(fileId);
+        verify(factory).create(manifest, downloads);
+        verify(assembler).acceptChunk(0, content);
+        verify(assembler).finish();
+
+        // Завершённую загрузку повторно не запускаем.
+        manager.retryWaitingDownloads();
+
+        assertTrue(tasks.isEmpty());
+    }
 }
