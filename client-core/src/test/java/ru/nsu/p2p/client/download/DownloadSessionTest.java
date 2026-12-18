@@ -405,4 +405,72 @@ class DownloadSessionTest {
             session.snapshot().state()
         );
     }
+
+    @Test
+    void rejectedAttemptDoesNotOverwritePausedState() {
+        var session = createSession();
+        var attempt = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(attempt);
+        session.detachAttempt(attempt);
+
+        var paused = session.pause();
+
+        var error = new OperationError(
+            ErrorCode.INVALID_STATE,
+            "Исполнитель отклонил задачу",
+            false
+        );
+
+        session.rejectAttempt(attempt, error);
+
+        assertEquals(paused, session.snapshot());
+    }
+
+    @Test
+    void rejectedOldAttemptDoesNotFailNewAttempt() {
+        var session = createSession();
+
+        var first = new DownloadAttempt(ignored -> {});
+        var second = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(first);
+        session.detachAttempt(first);
+
+        session.pause();
+        session.queueForResume(second);
+
+        var queued = session.snapshot();
+
+        var error = new OperationError(
+            ErrorCode.INVALID_STATE,
+            "Исполнитель отклонил старую задачу",
+            false
+        );
+
+        session.rejectAttempt(first, error);
+
+        assertEquals(queued, session.snapshot());
+    }
+
+    @Test
+    void rejectedCurrentAttemptFailsSession() {
+        var session = createSession();
+        var attempt = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(attempt);
+
+        var error = new OperationError(
+            ErrorCode.INVALID_STATE,
+            "Исполнитель отклонил задачу",
+            false
+        );
+
+        session.rejectAttempt(attempt, error);
+
+        var snapshot = session.snapshot();
+
+        assertEquals(TransferState.FAILED, snapshot.state());
+        assertEquals(error, snapshot.lastError());
+    }
 }

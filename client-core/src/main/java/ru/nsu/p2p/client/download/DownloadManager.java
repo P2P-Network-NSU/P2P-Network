@@ -320,7 +320,13 @@ public final class DownloadManager implements DownloadService {
             }
         }
 
-        executeAttempt(session, attempt);
+        try {
+            executeAttempt(session, attempt);
+        } catch (ClientOperationException e) {
+            if (e.getError().code() != ErrorCode.CANCELED || !isStopping()) {
+                throw e;
+            }
+        }
     }
 
     void register(DownloadSession session) {
@@ -386,17 +392,35 @@ public final class DownloadManager implements DownloadService {
         try {
             downloadExecutor.execute(attempt);
         } catch (RejectedExecutionException e) {
+            handleRejectedAttempt(session, attempt, e);
+        }
+    }
+
+    private void handleRejectedAttempt(
+        DownloadSession session,
+        DownloadAttempt attempt,
+        RejectedExecutionException cause
+    ) {
+        if (isStopping()) {
             attempt.requestStop();
+            throw startCanceled();
+        }
 
-            var failure = new OperationError(
-                ErrorCode.INVALID_STATE,
-                "Исполнитель загрузок уже остановлен",
-                false
-            );
+        var failure = new OperationError(
+            ErrorCode.INVALID_STATE,
+            "Исполнитель загрузок отклонил задачу",
+            false
+        );
 
-            session.fail(failure);
+        session.rejectAttempt(attempt, failure);
+        attempt.requestStop();
 
-            throw new ClientOperationException(failure, e);
+        throw new ClientOperationException(failure, cause);
+    }
+
+    private boolean isStopping() {
+        synchronized (preparationLock) {
+            return stopping;
         }
     }
 

@@ -172,6 +172,17 @@ final class DownloadSession implements AutoCloseable {
         revision++;
     }
 
+    synchronized void rejectAttempt(
+        DownloadAttempt attempt,
+        OperationError error
+    ) {
+        if (currentAttempt != attempt || pendingPause != null) {
+            return;
+        }
+
+        fail(error);
+    }
+
     synchronized TransferSnapshot pause() {
         if (state == TransferState.PAUSED) {
             return snapshot();
