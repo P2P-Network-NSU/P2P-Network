@@ -214,11 +214,31 @@ final class DownloadSession implements AutoCloseable {
             );
         }
 
+        queueAttempt(attempt);
+        return true;
+    }
+
+    synchronized boolean tryQueueRetry(DownloadAttempt attempt) {
+        if (attempt == null) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Не указана попытка загрузки"
+            );
+        }
+
+        if (state != TransferState.WAITING_FOR_PEERS
+            || currentAttempt != null
+            || pendingPause != null) {
+            return false;
+        }
+
+        queueAttempt(attempt);
+        return true;
+    }
+
+    private void queueAttempt(DownloadAttempt attempt) {
         currentAttempt = attempt;
         state = TransferState.QUEUED;
         revision++;
-
-        return true;
     }
 
     synchronized void attachAttempt(DownloadAttempt attempt) {

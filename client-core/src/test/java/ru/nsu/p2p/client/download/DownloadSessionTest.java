@@ -340,4 +340,69 @@ class DownloadSessionTest {
             () -> session.attachAttempt(third)
         );
     }
+
+    @Test
+    void retryQueuesWaitingSessionOnlyOnce() {
+        var session = createSession();
+
+        session.waitingForPeers();
+
+        var waiting = session.snapshot();
+        var attempt = new DownloadAttempt(ignored -> {});
+
+        assertTrue(session.tryQueueRetry(attempt));
+
+        var queued = session.snapshot();
+
+        assertEquals(TransferState.QUEUED, queued.state());
+        assertEquals(waiting.revision() + 1, queued.revision());
+        assertEquals(waiting.transferId(), queued.transferId());
+        assertEquals(waiting.verifiedBytes(), queued.verifiedBytes());
+
+        assertFalse(session.tryQueueRetry(
+            new DownloadAttempt(ignored -> {})
+        ));
+
+        assertEquals(queued, session.snapshot());
+    }
+
+    @Test
+    void retryDoesNotResumePausedSession() {
+        var session = createSession();
+
+        session.waitingForPeers();
+
+        var paused = session.pause();
+
+        assertFalse(session.tryQueueRetry(
+            new DownloadAttempt(ignored -> {})
+        ));
+
+        assertEquals(paused, session.snapshot());
+    }
+
+    @Test
+    void retryWaitsUntilPreviousAttemptIsDetached() {
+        var session = createSession();
+
+        var first = new DownloadAttempt(ignored -> {});
+        var second = new DownloadAttempt(ignored -> {});
+
+        session.attachAttempt(first);
+        session.waitingForPeers();
+
+        var waiting = session.snapshot();
+
+        assertFalse(session.tryQueueRetry(second));
+        assertEquals(waiting, session.snapshot());
+
+        session.detachAttempt(first);
+
+        assertTrue(session.tryQueueRetry(second));
+
+        assertEquals(
+            TransferState.QUEUED,
+            session.snapshot().state()
+        );
+    }
 }
