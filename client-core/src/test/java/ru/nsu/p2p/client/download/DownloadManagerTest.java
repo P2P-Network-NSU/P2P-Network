@@ -22,7 +22,9 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +44,7 @@ import ru.nsu.p2p.common.model.PeerInfo;
 import ru.nsu.p2p.common.model.PeerList;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
 import ru.nsu.p2p.common.transfer.DownloadRequest;
+import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.common.transfer.TransferState;
 import ru.nsu.p2p.common.utils.HashUtils;
 
@@ -593,5 +596,100 @@ class DownloadManagerTest {
                 workers.shutdownNow();
             }
         }
+    }
+
+    @Test
+    void concurrentResumeSchedulesOnlyOneAttempt(
+        @TempDir Path downloads
+    ) throws Exception {
+        var tracker = mock(TrackerGateway.class);
+        var factory = mock(ChunkAssemblerFactory.class);
+        var assembler = mock(ChunkAssembler.class);
+        var transfer = mock(PeerTransfer.class);
+
+        var tasks = new ConcurrentLinkedQueue<Runnable>();
+
+        var manager = new DownloadManager(
+            tracker,
+            factory,
+            Runnable::run,
+            transfer,
+            tasks::add
+        );
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("hash-0"),
+            "application/octet-stream"
+        );
+
+        when(tracker.getManifest(manifest.fileId()))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(factory.create(manifest, downloads))
+            .thenReturn(assembler);
+
+        var queued = manager.start(
+            new DownloadRequest(manifest.fileId(), downloads.toString())
+        ).toCompletableFuture().join();
+
+        String transferId = queued.transferId();
+
+        var paused = manager.pause(transferId)
+            .toCompletableFuture()
+            .get(2, TimeUnit.SECONDS);
+
+        assertEquals(TransferState.PAUSED, paused.state());
+
+        // Убираем первоначальную остановленную попытку.
+        tasks.remove().run();
+
+        assertTrue(tasks.isEmpty());
+
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+
+        Callable<TransferSnapshot> resume = () -> {
+            ready.countDown();
+
+            if (!start.await(2, TimeUnit.SECONDS)) {
+                throw new AssertionError("Не получен сигнал старта");
+            }
+
+            return manager.resume(transferId)
+                .toCompletableFuture()
+                .get(2, TimeUnit.SECONDS);
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(resume);
+            var second = executor.submit(resume);
+
+            try {
+                assertTrue(ready.await(2, TimeUnit.SECONDS));
+            } finally {
+                start.countDown();
+            }
+
+            var firstResult = first.get(2, TimeUnit.SECONDS);
+            var secondResult = second.get(2, TimeUnit.SECONDS);
+
+            assertEquals(TransferState.QUEUED, firstResult.state());
+            assertEquals(TransferState.QUEUED, secondResult.state());
+
+            assertEquals(firstResult, secondResult);
+            assertEquals(paused.revision() + 1, firstResult.revision());
+        }
+
+        assertEquals(1, tasks.size());
+
+        verify(tracker, times(1)).getManifest(manifest.fileId());
+        verify(factory, times(1)).create(manifest, downloads);
+
+        verify(tracker, never()).getPeers(anyString());
+        verifyNoInteractions(transfer);
     }
 }
