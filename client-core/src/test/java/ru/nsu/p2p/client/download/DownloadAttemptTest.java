@@ -100,4 +100,24 @@ class DownloadAttemptTest {
         assertEquals(ErrorCode.CANCELED, failure.getError().code());
         assertEquals(0, requestCount.get());
     }
+
+    @Test
+    void stoppingQueuedAttemptPreventsExecution() {
+        var executions = new AtomicInteger();
+
+        var attempt = new DownloadAttempt(
+            ignored -> executions.incrementAndGet()
+        );
+
+        attempt.requestStop();
+
+        assertTrue(attempt.isStopRequested());
+        assertTrue(attempt.finished().toCompletableFuture().isDone());
+
+        // Исполнитель позднее добрался до задачи.
+        attempt.run();
+
+        assertEquals(0, executions.get());
+        assertTrue(attempt.finished().toCompletableFuture().isDone());
+    }
 }

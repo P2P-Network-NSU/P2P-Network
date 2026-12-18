@@ -14,6 +14,7 @@ final class DownloadAttempt implements Runnable {
     private boolean stopRequested;
     private CompletableFuture<?> pendingWait;
     private final Consumer<DownloadAttempt> action;
+    private boolean started;
 
     DownloadAttempt(Consumer<DownloadAttempt> action) {
         this.action = action;
@@ -21,6 +22,14 @@ final class DownloadAttempt implements Runnable {
 
     @Override
     public void run() {
+        synchronized (this) {
+            if (started || stopRequested) {
+                return;
+            }
+
+            started = true;
+        }
+
         try {
             action.accept(this);
             finished.complete(null);
@@ -36,15 +45,25 @@ final class DownloadAttempt implements Runnable {
 
     void requestStop() {
         CompletableFuture<?> waitToStop;
+        boolean stoppedBeforeStart;
 
         synchronized (this) {
             stopRequested = true;
             waitToStop = pendingWait;
+            stoppedBeforeStart = !started;
+        }
+
+        if (stoppedBeforeStart) {
+            finished.complete(null);
         }
 
         if (waitToStop != null) {
             waitToStop.completeExceptionally(stopped());
         }
+    }
+
+    synchronized boolean isStopRequested() {
+        return stopRequested;
     }
 
     <T> T awaitNetwork(
