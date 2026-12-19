@@ -1,8 +1,13 @@
 package ru.nsu.p2p.ui;
 
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Application;
 import javafx.geometry.Orientation;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.Separator;
@@ -10,41 +15,49 @@ import javafx.scene.layout.*;
 import javafx.scene.shape.Circle;
 import javafx.scene.text.Font;
 import javafx.stage.Stage;
-
-import java.io.InputStream;
-
-import java.io.IOException;
-import java.nio.file.*;
-
-import javafx.scene.control.Alert;
+import javafx.util.Duration;
 import ru.nsu.p2p.common.client.ClientSettings;
 import ru.nsu.p2p.common.client.ClientStatusSnapshot;
 import ru.nsu.p2p.common.client.ConnectionState;
 import ru.nsu.p2p.common.event.ClientEventListener;
 import ru.nsu.p2p.common.event.Subscription;
+import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.common.stream.StreamSnapshot;
 import ru.nsu.p2p.common.transfer.ShareSnapshot;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
-
-import java.util.Locale;
-import java.util.UUID;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
-import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
-
-import javafx.scene.Parent;
-
-import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.ui.api.ApiResponses;
 import ru.nsu.p2p.ui.api.ClientApis;
-import ru.nsu.p2p.ui.files.MyFilesView;
 import ru.nsu.p2p.ui.catalog.CatalogView;
 import ru.nsu.p2p.ui.downloads.DownloadsView;
+import ru.nsu.p2p.ui.files.MyFilesView;
 import ru.nsu.p2p.ui.files.SharedFilesService;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
 import ru.nsu.p2p.ui.settings.SettingsView;
 import ru.nsu.p2p.ui.stream.StreamView;
+import ru.nsu.p2p.ui.settings.CatalogSettingsStore;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import ru.nsu.p2p.ui.settings.AppearancePane;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.scene.control.Hyperlink;
+import javafx.scene.control.Tooltip;
+
+import java.net.UnknownHostException;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
+
+import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
 // Stage - Окно
 // Scene - Содержимое окна
@@ -74,23 +87,31 @@ public final class P2pApplication extends Application {
     private static final double TRACKER_DOT_RADIUS = 5;
 
     private static ClientApis apis;
-    private static int peerPort;
+    private static PeerAddress trackerAddress;
+    private static Supplier<CompletionStage<PeerAddress>> resolvePeer;
     private static boolean demoMode;
 
     /**
-     * Запускает графический интерфейс с переданными реализациями API.
+     * Запускает графический интерфейс клиентского приложения.
      *
      * @param args аргументы командной строки
-     * @param apis набор интерфейсов клиентского ядра
-     * @param peerPort порт локального пира
-     * @param demoMode признак запуска в демонстрационном режиме
+     * @param apis интерфейсы клиентского ядра
+     * @param trackerAddress адрес трекера
+     * @param resolvePeer операция определения адреса локального пира
+     * @param demoMode признак демонстрационного режима
      */
     public static void launchUi(
-            String[] args, ClientApis apis, int peerPort, boolean demoMode
+            String[] args,
+            ClientApis apis,
+            PeerAddress trackerAddress,
+            Supplier<CompletionStage<PeerAddress>> resolvePeer,
+            boolean demoMode
     ) {
         P2pApplication.apis = apis;
-        P2pApplication.peerPort = peerPort;
+        P2pApplication.trackerAddress = trackerAddress;
+        P2pApplication.resolvePeer = resolvePeer;
         P2pApplication.demoMode = demoMode;
+
         Application.launch(P2pApplication.class, args);
     }
 
@@ -103,7 +124,12 @@ public final class P2pApplication extends Application {
     private final ExecutorService fileExecutor =
             Executors.newSingleThreadExecutor();
 
-    private ClientSettings settings;
+    private Hyperlink retryLink;
+
+    private boolean connecting;
+
+    private final BooleanProperty clientReady =
+            new SimpleBooleanProperty(false);
     private Subscription eventsSubscription;
     private int statusRevision = -1;
     private boolean stopping;
@@ -123,30 +149,31 @@ public final class P2pApplication extends Application {
 
         var args = getParameters().getNamed();
         ClientDirectories directories;
+        String peerId;
 
         try {
-            PeerAddress trackerAddress = new PeerAddress(
-                    args.getOrDefault("trackerHost", "localhost"),
-                    readPort(args.getOrDefault("trackerPort", "45500"), "trackerPort")
-            );
-            PeerAddress myAddress = new PeerAddress(
-                    args.getOrDefault("peerHost", "localhost"),
-                    peerPort
-            );
-
             Path clientDirectory = Path.of(System.getProperty("user.home"), ".p2p-client-NSU");
+
+            String profile = args.get("profile");
+
+            if (profile != null) {
+                if (!profile.matches("[a-zA-Z0-9_-]{1,32}")) {
+                    throw new IllegalArgumentException(
+                            "Некорректное имя профиля"
+                    );
+                }
+
+                clientDirectory = clientDirectory
+                        .resolve("profiles")
+                        .resolve("peer-" + profile);
+            }
+
             if (demoMode) {
                 clientDirectory = clientDirectory.resolve("demo");
             }
 
             directories = prepareDirectories(clientDirectory);
-            String peerId = loadOrCreatePeerId(directories.settings());
-
-            settings = new ClientSettings(
-                    trackerAddress, myAddress, peerId,
-                    directories.temp(), directories.shared(),
-                    5_000, 5_000, 5_000, 10
-            );
+            peerId = loadOrCreatePeerId(directories.settings());
         } catch (IOException | IllegalArgumentException error) {
             showStartupError(stage, error.getMessage());
             return;
@@ -157,13 +184,44 @@ public final class P2pApplication extends Application {
         // Главное окно
         BorderPane root = new BorderPane();
 
+        Region wallpaper = new Region();
+        wallpaper.setMouseTransparent(true);
+
+        StackPane window = new StackPane(wallpaper, root);
+
         // Окно с каталогом сети
-        CatalogView catalogScreen = new CatalogView(apis.catalog());
+        CatalogSettingsStore settingsStore =
+                new CatalogSettingsStore(directories.settings());
+
+        CatalogView catalogScreen = new CatalogView(
+                apis.catalog(),
+                settingsStore::current
+        );
 
         DownloadsView downloadsScreen = new DownloadsView(
-                apis.peerDownloads(), apis.transfers(), directories.downloads()
+                apis.transfers(),
+                directories.downloads()
         );
-        Parent downloadsView = downloadsScreen.getView();
+        Timeline timer = new Timeline(
+                new KeyFrame(
+                        Duration.millis(500),
+                        event -> downloadsScreen.refreshTransfers()
+                )
+        );
+
+        timer.setCycleCount(Animation.INDEFINITE);
+
+        downloadsScreen.getView().sceneProperty().addListener(
+                (observable, oldScene, newScene) -> {
+                    if (newScene == null) {
+                        timer.stop();
+                    } else {
+                        timer.playFromStart();
+                    }
+                }
+        );
+
+        stage.setOnHidden(event -> timer.stop());
 
         // Окно с файлами пользователя
         MyFilesView myFilesScreen =
@@ -187,14 +245,23 @@ public final class P2pApplication extends Application {
         Parent streamView = new StreamView().getView();
 
         // Окно с настройками
-        Parent settingsView = new SettingsView().getView();
+        AppearancePane appearancePane = new AppearancePane(
+                window,
+                wallpaper,
+                directories.settings()
+        );
+
+        Parent settingsView = new SettingsView(
+                settingsStore,
+                appearancePane
+        ).getView();
 
         // Левое меню с кнопками
         Parent leftMenuWithButtons = createLeftMenuWithButtons(
                 root,
                 myFilesView,
                 catalogScreen,
-                downloadsView,
+                downloadsScreen,
                 streamView,
                 settingsView
         );
@@ -207,7 +274,11 @@ public final class P2pApplication extends Application {
         root.setBottom(createStatusBar());
 
         // Текущая сцена
-        Scene scene = new Scene(root, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
+        Scene scene = new Scene(
+                window,
+                DEFAULT_WINDOW_WIDTH,
+                DEFAULT_WINDOW_HEIGHT
+        );
 
         var stylesheet = P2pApplication.class.getResource("/styles/app.css");
 
@@ -217,7 +288,15 @@ public final class P2pApplication extends Application {
 
         scene.getStylesheets().add(stylesheet.toExternalForm());
 
-        stage.setTitle(demoMode ? "P2P Network — деморежим" : "P2P Network");
+        String windowTitle = demoMode
+                ? "P2P Network — деморежим"
+                : "P2P Network";
+
+        if (args.containsKey("profile")) {
+            windowTitle += " — " + args.get("profile");
+        }
+
+        stage.setTitle(windowTitle);
         stage.setScene(scene);
         stage.setMinWidth(MIN_WINDOW_WIDTH);
         stage.setMinHeight(MIN_WINDOW_HEIGHT);
@@ -226,24 +305,138 @@ public final class P2pApplication extends Application {
         stage.show();
 
         subscribeToEvents(downloadsScreen, myFilesScreen);
+        Runnable connect = () -> connect(
+                stage,
+                directories,
+                peerId,
+                myFilesScreen,
+                downloadsScreen
+        );
+
+        retryLink.setOnAction(event -> connect.run());
+
+        connect.run();
+    }
+
+    /**
+     * Выполняет попытку подключения клиента к трекеру.
+     * При ошибке предоставляет возможность повторного подключения.
+     */
+    private void connect(
+            Stage stage,
+            ClientDirectories directories,
+            String peerId,
+            MyFilesView myFilesScreen,
+            DownloadsView downloadsScreen
+    ) {
+        if (stopping || connecting || clientReady.get()) {
+            return;
+        }
+
+        connecting = true;
+        retryLink.setVisible(false);
+        trackerStatusLabel.setTooltip(null);
+
         showTrackerStatus(ConnectionState.CONNECTING);
+
+        if (!demoMode) {
+            ipAddressLabel.setText("Мой адрес: —");
+        }
+
         ApiResponses.request(
-                () -> apis.lifecycle().start(settings).thenCompose(ignored -> apis.lifecycle().getStatus()),
+                () -> resolvePeer.get().thenComposeAsync(
+                        peer -> startCore(peer, directories, peerId),
+                        ApiResponses.FX_THREAD
+                ),
                 (snapshot, error) -> {
+                    connecting = false;
+
                     if (stopping) {
                         return;
                     }
-                    if (error == null) {
-                        showClientStatus(snapshot);
-                    } else {
+
+                    if (error != null) {
+                        myFilesScreen.initializeSharing(false);
                         showTrackerStatus(ConnectionState.OFFLINE);
-                        System.err.println("Ошибка запуска ядра: " + ApiResponses.message(error));
+
+                        String reason = ApiResponses.message(error);
+
+                        if (error instanceof UnknownHostException) {
+                            trackerStatusLabel.setText(
+                                    "Адрес трекера не найден"
+                            );
+
+                            reason = "Проверьте DNS или запись для "
+                                    + trackerAddress.host()
+                                    + " в файле hosts.";
+                        }
+
+                        trackerStatusLabel.setTooltip(new Tooltip(reason));
+                        retryLink.setVisible(true);
+                        return;
                     }
 
+                    clientReady.set(true);
+
+                    myFilesScreen.initializeSharing(
+                            !demoMode && snapshot.peerServerRunning()
+                    );
+
+                    showClientStatus(snapshot);
                     downloadsScreen.refreshTransfers();
-                    myFilesScreen.refreshShares();
+
+                    if (!demoMode && !snapshot.peerServerRunning()) {
+                        Alert alert = new Alert(Alert.AlertType.WARNING);
+                        alert.initOwner(stage);
+                        alert.setHeaderText("Пир-сервер недоступен");
+
+                        alert.setContentText(
+                                snapshot.lastError() != null
+                                        ? snapshot.lastError().message()
+                                        : "Скачивание доступно, раздача файлов отключена."
+                        );
+
+                        alert.show();
+                    }
                 }
         );
+    }
+
+    /**
+     * Формирует конфигурацию и запускает клиентское ядро
+     * после определения адреса локального пира.
+     */
+    private CompletionStage<ClientStatusSnapshot> startCore(
+            PeerAddress peer,
+            ClientDirectories directories,
+            String peerId
+    ) {
+        if (stopping) {
+            return CompletableFuture.failedFuture(
+                    new CancellationException()
+            );
+        }
+
+        if (!demoMode) {
+            ipAddressLabel.setText(
+                    "Мой адрес: " + peer.host() + ":" + peer.port()
+            );
+        }
+
+        ClientSettings settings = new ClientSettings(
+                trackerAddress,
+                peer,
+                peerId,
+                directories.temp(),
+                directories.shared(),
+                5_000,
+                5_000,
+                5_000,
+                10
+        );
+
+        return apis.lifecycle().start(settings)
+                .thenCompose(ignored -> apis.lifecycle().getStatus());
     }
 
     /**
@@ -271,7 +464,7 @@ public final class P2pApplication extends Application {
      * обновления соответствующим компонентам интерфейса.
      *
      * @param downloads экран загрузок
-     * @param myFiles экран локальных файлов
+     * @param myFiles   экран локальных файлов
      */
     private void subscribeToEvents(DownloadsView downloads, MyFilesView myFiles) {
         eventsSubscription = apis.events().subscribe(new ClientEventListener() {
@@ -312,7 +505,8 @@ public final class P2pApplication extends Application {
         }
     }
 
-    private record ClientDirectories(Path shared, Path downloads, Path settings, Path temp) {}
+    private record ClientDirectories(Path shared, Path downloads, Path settings, Path temp) {
+    }
 
     private static ClientDirectories prepareDirectories(Path clientDirectory) throws IOException {
         return new ClientDirectories(
@@ -320,21 +514,6 @@ public final class P2pApplication extends Application {
                 Files.createDirectories(clientDirectory.resolve("downloads")),
                 Files.createDirectories(clientDirectory.resolve("settings")),
                 Files.createDirectories(clientDirectory.resolve("temp"))
-        );
-    }
-
-    private static int readPort(String value, String argumentName) {
-        try {
-            int port = Integer.parseInt(value);
-            if (port >= 1 && port <= 65535) {
-                return port;
-            }
-        } catch (NumberFormatException ignored) {
-            // Для текста и числа вне диапазона показываем одну подсказку.
-        }
-
-        throw new IllegalArgumentException(
-                "--" + argumentName + " должен быть целым числом от 1 до 65535"
         );
     }
 
@@ -359,11 +538,11 @@ public final class P2pApplication extends Application {
         alert.showAndWait();
     }
 
-    private static Parent createLeftMenuWithButtons(
+    private Parent createLeftMenuWithButtons(
             BorderPane root,
             Parent myFilesView,
             CatalogView catalogScreen,
-            Parent downloadsView,
+            DownloadsView downloadsScreen,
             Parent streamView,
             Parent settingsView
     ) {
@@ -373,6 +552,9 @@ public final class P2pApplication extends Application {
         Button myFilesButton = new Button("Мои файлы");
         Button streamButton = new Button("Стриминг");
         Button settingsButton = new Button("Настройки");
+
+        catalogNetworkButton.disableProperty().bind(clientReady.not());
+        downloadsButton.disableProperty().bind(clientReady.not());
 
         // Добавление к ним SVG иконок
         catalogNetworkButton.setGraphic(createIcon("/icons/network.svg"));
@@ -396,9 +578,19 @@ public final class P2pApplication extends Application {
 
         downloadsButton.setOnAction(event -> {
             setActiveButton(downloadsButton, menuButtons);
-            root.setCenter(downloadsView);
+            root.setCenter(downloadsScreen.getView());
         });
 
+        catalogScreen.configureDownload(
+                downloadsScreen::startCatalogDownload,
+                transfer -> {
+                    downloadsScreen.trackTransfer(transfer);
+
+                    if (root.getCenter() == catalogScreen.getView()) {
+                        downloadsButton.fire();
+                    }
+                }
+        );
         myFilesButton.setOnAction(event -> {
             setActiveButton(myFilesButton, menuButtons);
             root.setCenter(myFilesView);
@@ -467,9 +659,15 @@ public final class P2pApplication extends Application {
         trackerStatusDot = new Circle(TRACKER_DOT_RADIUS);
         trackerStatusDot.getStyleClass().add("tracker-dot");
 
-        PeerAddress myAddress = settings.advertisedPeerAddress();
         ipAddressLabel = new Label(
-                demoMode ? "Сеть отключена" : "Мой адрес: " + myAddress.host() + ":" + myAddress.port()
+                demoMode ? "Сеть отключена" : "Мой адрес: —"
+        );
+
+        retryLink = new Hyperlink("Повторить");
+        retryLink.setVisible(false);
+
+        retryLink.managedProperty().bind(
+                retryLink.visibleProperty()
         );
 
         downloadSpeedLabel = new Label();
@@ -482,6 +680,7 @@ public final class P2pApplication extends Application {
                 trackerStatusDot,
                 new Label(demoMode ? "Трекер (демо):" : "Трекер:"),
                 trackerStatusLabel,
+                retryLink,
                 new Separator(Orientation.VERTICAL),
                 ipAddressLabel,
                 new Separator(Orientation.VERTICAL),
@@ -494,7 +693,9 @@ public final class P2pApplication extends Application {
         statusBar.getStyleClass().add("tracker-status");
 
         // FLAG_CHECK_LATER: получать реальные скорости из ядра.
-        updateTransferSpeeds(1_234_567, 67);
+        //updateTransferSpeeds(1_234_567, 67);
+        downloadSpeedLabel.setText("↓ —");
+        uploadSpeedLabel.setText("↑ —");
 
         return statusBar;
     }

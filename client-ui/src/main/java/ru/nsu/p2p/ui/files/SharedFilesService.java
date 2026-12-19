@@ -9,7 +9,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-import ru.nsu.p2p.common.transfer.ShareState;
 import ru.nsu.p2p.ui.storage.DirectoryService;
 
 /**
@@ -49,7 +48,6 @@ public final class SharedFilesService extends DirectoryService {
 
     /**
      * Формирует элемент таблицы на основе локального файла.
-     * Начальное состояние раздачи устанавливается в {@link ShareState#STOPPED}.
      *
      * @param file локальный файл
      * @return элемент таблицы с размером и состоянием файла
@@ -57,7 +55,7 @@ public final class SharedFilesService extends DirectoryService {
      */
     SharedFileItem readFileItem(File file) throws IOException {
         long size = Files.size(file.toPath());
-        return new SharedFileItem(file, size, ShareState.STOPPED);
+        return new SharedFileItem(file, size);
     }
 
     /**

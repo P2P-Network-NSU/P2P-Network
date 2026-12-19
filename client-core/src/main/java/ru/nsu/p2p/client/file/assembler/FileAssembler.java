@@ -12,6 +12,8 @@ import ru.nsu.p2p.common.model.FileManifest;
 
 public final class FileAssembler implements ChunkAssembler {
 
+    enum Mode { CREATE, RESUME, DOWNLOAD, RECOVER }
+
     private final ChunkLayout layout;
     private final AssemblyFiles files;
     private final BitSet received;
@@ -20,10 +22,10 @@ public final class FileAssembler implements ChunkAssembler {
     private Path published;
 
     public FileAssembler(FileManifest manifest, Path temp, Path downloads) {
-        this(manifest, temp, downloads, false);
+        this(manifest, temp, downloads, Mode.CREATE);
     }
 
-    private FileAssembler(FileManifest manifest, Path temp, Path downloads, boolean resume) {
+    FileAssembler(FileManifest manifest, Path temp, Path downloads, Mode mode) {
         layout = new ChunkLayout(manifest);
         if (temp == null || downloads == null) {
             throw createInvalidArgumentException("Требуются пути к каталогам");
@@ -31,19 +33,24 @@ public final class FileAssembler implements ChunkAssembler {
 
         try {
             files = new AssemblyFiles(layout, temp, downloads);
-            received = openProgress(resume);
+            received = openProgress(mode);
         } catch (IOException e) {
             throw createIOException("Открытие загрузки", e);
         }
     }
 
     public static FileAssembler resume(FileManifest manifest, Path temp, Path downloads) {
-        return new FileAssembler(manifest, temp, downloads, true);
+        return new FileAssembler(manifest, temp, downloads, Mode.RESUME);
     }
 
-    private BitSet openProgress(boolean resume) throws IOException {
+    private BitSet openProgress(Mode mode) throws IOException {
         try {
-            return resume ? files.restore() : files.create();
+            return switch (mode) {
+                case CREATE -> files.create();
+                case RESUME -> files.restore();
+                case DOWNLOAD -> files.openDownload(false);
+                case RECOVER -> files.openDownload(true);
+            };
         } catch (IOException | RuntimeException failure) {
             try {
                 files.close();
@@ -108,6 +115,7 @@ public final class FileAssembler implements ChunkAssembler {
         }
     }
 
+    @Override
     public synchronized boolean hasChunk(int index) {
         layout.checkIndex(index);
         return received.get(index);

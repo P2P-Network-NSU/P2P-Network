@@ -1,6 +1,5 @@
 package ru.nsu.p2p.ui.files;
 
-import ru.nsu.p2p.common.transfer.ShareState;
 import java.io.File;
 
 /**
@@ -8,9 +7,8 @@ import java.io.File;
  *
  * @param file локальный файл
  * @param size размер файла в байтах
- * @param state состояние раздачи файла
  */
-public record SharedFileItem(File file, long size, ShareState state) {
+public record SharedFileItem(File file, long size) {
 
     /**
      * Возвращает имя файла без пути к родительской директории.

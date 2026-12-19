@@ -27,6 +27,20 @@ import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.common.transfer.TransferState;
 
+/**
+ * Управляет сессиями загрузок и организует выполнение
+ * попыток скачивания.
+ *
+ * <p>Получает манифесты и списки источников через трекер,
+ * создаёт сессии и передаёт задачи скачивания исполнителю.
+ *
+ * <p>Поддерживает пользовательскую приостановку, возобновление
+ * и повторный запуск загрузок, ожидающих доступных источников.
+ *
+ * <p>При завершении работы ядра прекращает приём новых загрузок
+ * и попыток. Освобождение переданных исполнителей и сетевых
+ * зависимостей выполняется владельцем менеджера.
+ */
 public final class DownloadManager implements DownloadService {
 
     private final Object preparationLock = new Object();
@@ -95,36 +109,98 @@ public final class DownloadManager implements DownloadService {
 
         return requestManifest(request.fileId())
             .thenApplyAsync(manifest -> {
+                for (DownloadSession saved : sessions.values()) {
+                    if (saved.fileId().equals(request.fileId())) {
+                        var snapshot = saved.snapshot();
+                        if (snapshot.state() == TransferState.PAUSED) {
+                            return snapshot;
+                        }
+                    }
+                }
                 DownloadSession session = prepareSession(
-                    request.fileId(), manifest, destination
+                        request.fileId(), manifest, destination, assemblerFactory
                 );
-                register(session);
+                DownloadAttempt attempt = createAttempt(session);
+                session.attachAttempt(attempt);
 
                 TransferSnapshot queued = session.snapshot();
-                try {
-                    downloadExecutor.execute(() -> runDownload(session, request.fileId()));
-                } catch (RejectedExecutionException e) {
-                    var failure = new OperationError(
-                        ErrorCode.INVALID_STATE,
-                        "Исполнитель загрузок уже остановлен",
-                        false
-                    );
-                    session.fail(failure);
-                    throw new ClientOperationException(failure, e);
-                }
+
+                register(session);
+                executeAttempt(session, attempt);
+
                 return queued;
             }, fileExecutor);
     }
 
-    private void runDownload(DownloadSession session, String fileId) {
+    /** Регистрирует незавершённые загрузки без запуска передачи данных. */
+    public CompletionStage<Void> restorePausedDownloads(Path directory) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return assemblerFactory.savedFileIds();
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        }, fileExecutor).thenCompose(ids -> {
+            var tasks = ids.stream()
+                    .map(id -> restorePaused(id, directory).toCompletableFuture())
+                    .toArray(CompletableFuture<?>[]::new);
+            return CompletableFuture.allOf(tasks);
+        });
+    }
+
+    private CompletionStage<Void> restorePaused(String id, Path directory) {
+        return requestManifest(id).thenAcceptAsync(manifest -> {
+            if (isStopping() || sessions.values().stream().anyMatch(s -> s.fileId().equals(id))) {
+                return;
+            }
+            DownloadSession session = prepareSession(
+                    id, manifest, directory, assemblerFactory::resume
+            );
+            try {
+                session.pause();
+                register(session);
+            } catch (RuntimeException e) {
+                session.close();
+                throw e;
+            }
+        }, fileExecutor).exceptionally(error -> {
+            if (!isStopping()) {
+                System.getLogger(DownloadManager.class.getName()).log(
+                        System.Logger.Level.WARNING, "Не удалось восстановить " + id, error);
+            }
+            return null;
+        });
+    }
+
+    private void runDownload(
+        DownloadSession session,
+        String fileId,
+        DownloadAttempt attempt
+    ) {
         try {
-            var sources = DownloadAwait.await(
-                tracker.getPeers(fileId),
+            var sources = attempt.awaitNetwork(
+                () -> tracker.getPeers(fileId),
                 "Ожидание списка пиров прервано"
             );
-            downloader.download(session, sources.peers(), fileId);
+
+            downloader.download(
+                session,
+                sources.peers(),
+                fileId,
+                attempt
+            );
         } catch (CompletionException e) {
-            recordFailure(session, e.getCause() == null ? e : e.getCause());
+            recordFailure(
+                session,
+                e.getCause() == null ? e : e.getCause()
+            );
+        } catch (ClientOperationException e) {
+            if (attempt.isStopRequested()
+                && e.getError().code() == ErrorCode.CANCELED) {
+                return;
+            }
+
+            recordFailure(session, e);
         } catch (RuntimeException e) {
             recordFailure(session, e);
         }
@@ -147,9 +223,10 @@ public final class DownloadManager implements DownloadService {
     }
 
     private DownloadSession prepareSession(
-        String requestedFileId,
-        FileManifest manifest,
-        Path destination
+            String requestedFileId,
+            FileManifest manifest,
+            Path destination,
+            ChunkAssemblerFactory opener
     ) {
         if (manifest == null || !requestedFileId.equals(manifest.fileId())) {
             throw new ClientOperationException(new OperationError(
@@ -161,7 +238,7 @@ public final class DownloadManager implements DownloadService {
 
         String transferId = UUID.randomUUID().toString();
         try {
-            ChunkAssembler assembler = assemblerFactory.create(manifest, destination);
+            ChunkAssembler assembler = opener.create(manifest, destination);
             return new DownloadSession(transferId, manifest, assembler);
         } catch (IOException e) {
             throw new ClientOperationException(new OperationError(
@@ -189,16 +266,40 @@ public final class DownloadManager implements DownloadService {
 
     @Override
     public CompletionStage<TransferSnapshot> pause(String transferId) {
-        return CompletableFuture.failedFuture(
-            new UnsupportedOperationException("pause ещё не реализован")
-        );
+        try {
+            return requireSession(transferId).requestPause();
+        } catch (ClientOperationException e) {
+            return CompletableFuture.failedFuture(e);
+        }
     }
 
     @Override
     public CompletionStage<TransferSnapshot> resume(String transferId) {
-        return CompletableFuture.failedFuture(
-            new UnsupportedOperationException("resume ещё не реализован")
-        );
+        try {
+            DownloadSession session = requireSession(transferId);
+            DownloadAttempt attempt = createAttempt(session);
+
+            boolean queued;
+
+            synchronized (preparationLock) {
+                if (stopping) {
+                    throw startCanceled();
+                }
+
+                queued = session.queueForResume(attempt);
+            }
+
+            TransferSnapshot snapshot = session.snapshot();
+
+            if (queued) {
+                executeAttempt(session, attempt);
+            }
+
+            return CompletableFuture.completedFuture(snapshot);
+
+        } catch (ClientOperationException e) {
+            return CompletableFuture.failedFuture(e);
+        }
     }
 
     @Override
@@ -211,37 +312,25 @@ public final class DownloadManager implements DownloadService {
 
     @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {
-        if (transferId == null || transferId.isBlank()) {
-            return CompletableFuture.failedFuture(
-                ClientOperationExceptions.createInvalidArgumentException(
-                    "Не указан идентификатор загрузки"
-                )
+        try {
+            return CompletableFuture.completedFuture(
+                requireSession(transferId).snapshot()
             );
+        } catch (ClientOperationException e) {
+            return CompletableFuture.failedFuture(e);
         }
-
-        var session = sessions.get(transferId);
-        if (session == null) {
-            var error = new OperationError(
-                ErrorCode.NOT_FOUND,
-                "Загрузка не найдена: " + transferId,
-                false
-            );
-            return CompletableFuture.failedFuture(new ClientOperationException(error));
-        }
-
-        return CompletableFuture.completedFuture(session.snapshot());
     }
 
 
     @Override
     public CompletionStage<List<TransferSnapshot>> list() {
-        var snapshots = sessions.values().stream()
-            .map(DownloadSession::snapshot)
-            .toList();
-
-        return CompletableFuture.completedFuture(snapshots);
+        return CompletableFuture.supplyAsync(
+                () -> sessions.values().stream()
+                        .map(DownloadSession::snapshot)
+                        .toList(),
+                fileExecutor
+        );
     }
-
     @Override
     public CompletionStage<String> saveCopy(String transferId, Path targetPath) {
         return CompletableFuture.failedFuture(
@@ -272,6 +361,33 @@ public final class DownloadManager implements DownloadService {
 
         if (firstFailure != null) {
             throw firstFailure;
+        }
+    }
+
+    public void retryWaitingDownloads() {
+        for (DownloadSession session : sessions.values()) {
+            if (session.snapshot().state()
+                == TransferState.WAITING_FOR_PEERS) {
+                retryWaitingDownload(session);
+            }
+        }
+    }
+
+    private void retryWaitingDownload(DownloadSession session) {
+        DownloadAttempt attempt = createAttempt(session);
+
+        synchronized (preparationLock) {
+            if (stopping || !session.tryQueueRetry(attempt)) {
+                return;
+            }
+        }
+
+        try {
+            executeAttempt(session, attempt);
+        } catch (ClientOperationException e) {
+            if (e.getError().code() != ErrorCode.CANCELED || !isStopping()) {
+                throw e;
+            }
         }
     }
 
@@ -313,6 +429,83 @@ public final class DownloadManager implements DownloadService {
         }
 
         return pending;
+    }
+
+    private DownloadAttempt createAttempt(DownloadSession session) {
+        DownloadAttempt attempt = new DownloadAttempt(
+            current -> runDownload(
+                session,
+                session.fileId(),
+                current
+            )
+        );
+
+        attempt.finished().whenComplete((ignored, failure) ->
+            session.detachAttempt(attempt)
+        );
+
+        return attempt;
+    }
+
+    private void executeAttempt(
+        DownloadSession session,
+        DownloadAttempt attempt
+    ) {
+        try {
+            downloadExecutor.execute(attempt);
+        } catch (RejectedExecutionException e) {
+            handleRejectedAttempt(session, attempt, e);
+        }
+    }
+
+    private void handleRejectedAttempt(
+        DownloadSession session,
+        DownloadAttempt attempt,
+        RejectedExecutionException cause
+    ) {
+        if (isStopping()) {
+            attempt.requestStop();
+            throw startCanceled();
+        }
+
+        var failure = new OperationError(
+            ErrorCode.INVALID_STATE,
+            "Исполнитель загрузок отклонил задачу",
+            false
+        );
+
+        session.rejectAttempt(attempt, failure);
+        attempt.requestStop();
+
+        throw new ClientOperationException(failure, cause);
+    }
+
+    private boolean isStopping() {
+        synchronized (preparationLock) {
+            return stopping;
+        }
+    }
+
+    private DownloadSession requireSession(String transferId) {
+        if (transferId == null || transferId.isBlank()) {
+            throw ClientOperationExceptions.createInvalidArgumentException(
+                "Не указан идентификатор загрузки"
+            );
+        }
+
+        DownloadSession session = sessions.get(transferId);
+
+        if (session == null) {
+            throw new ClientOperationException(
+                new OperationError(
+                    ErrorCode.NOT_FOUND,
+                    "Загрузка не найдена: " + transferId,
+                    false
+                )
+            );
+        }
+
+        return session;
     }
 
     private static ClientOperationException startCanceled() {

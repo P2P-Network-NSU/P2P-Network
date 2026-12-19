@@ -5,6 +5,11 @@ import java.nio.file.Path;
 
 public interface ChunkAssembler extends AutoCloseable {
 
+    /** Возвращает true, если сборщик уже проверил и сохранил этот чанк. */
+    default boolean hasChunk(int index) {
+        return false;
+    }
+
     boolean acceptChunk(int chunkIndex, byte[] data);
 
     int readVerifiedBytes(long offset, byte[] buffer, int maxLength);
