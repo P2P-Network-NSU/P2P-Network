@@ -109,10 +109,17 @@ public final class DownloadManager implements DownloadService {
 
         return requestManifest(request.fileId())
             .thenApplyAsync(manifest -> {
+                for (DownloadSession saved : sessions.values()) {
+                    if (saved.fileId().equals(request.fileId())) {
+                        var snapshot = saved.snapshot();
+                        if (snapshot.state() == TransferState.PAUSED) {
+                            return snapshot;
+                        }
+                    }
+                }
                 DownloadSession session = prepareSession(
-                    request.fileId(), manifest, destination
+                        request.fileId(), manifest, destination, assemblerFactory
                 );
-
                 DownloadAttempt attempt = createAttempt(session);
                 session.attachAttempt(attempt);
 
@@ -123,6 +130,46 @@ public final class DownloadManager implements DownloadService {
 
                 return queued;
             }, fileExecutor);
+    }
+
+    /** Регистрирует незавершённые загрузки без запуска передачи данных. */
+    public CompletionStage<Void> restorePausedDownloads(Path directory) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return assemblerFactory.savedFileIds();
+            } catch (IOException e) {
+                throw new CompletionException(e);
+            }
+        }, fileExecutor).thenCompose(ids -> {
+            var tasks = ids.stream()
+                    .map(id -> restorePaused(id, directory).toCompletableFuture())
+                    .toArray(CompletableFuture<?>[]::new);
+            return CompletableFuture.allOf(tasks);
+        });
+    }
+
+    private CompletionStage<Void> restorePaused(String id, Path directory) {
+        return requestManifest(id).thenAcceptAsync(manifest -> {
+            if (isStopping() || sessions.values().stream().anyMatch(s -> s.fileId().equals(id))) {
+                return;
+            }
+            DownloadSession session = prepareSession(
+                    id, manifest, directory, assemblerFactory::resume
+            );
+            try {
+                session.pause();
+                register(session);
+            } catch (RuntimeException e) {
+                session.close();
+                throw e;
+            }
+        }, fileExecutor).exceptionally(error -> {
+            if (!isStopping()) {
+                System.getLogger(DownloadManager.class.getName()).log(
+                        System.Logger.Level.WARNING, "Не удалось восстановить " + id, error);
+            }
+            return null;
+        });
     }
 
     private void runDownload(
@@ -176,9 +223,10 @@ public final class DownloadManager implements DownloadService {
     }
 
     private DownloadSession prepareSession(
-        String requestedFileId,
-        FileManifest manifest,
-        Path destination
+            String requestedFileId,
+            FileManifest manifest,
+            Path destination,
+            ChunkAssemblerFactory opener
     ) {
         if (manifest == null || !requestedFileId.equals(manifest.fileId())) {
             throw new ClientOperationException(new OperationError(
@@ -190,7 +238,7 @@ public final class DownloadManager implements DownloadService {
 
         String transferId = UUID.randomUUID().toString();
         try {
-            ChunkAssembler assembler = assemblerFactory.create(manifest, destination);
+            ChunkAssembler assembler = opener.create(manifest, destination);
             return new DownloadSession(transferId, manifest, assembler);
         } catch (IOException e) {
             throw new ClientOperationException(new OperationError(

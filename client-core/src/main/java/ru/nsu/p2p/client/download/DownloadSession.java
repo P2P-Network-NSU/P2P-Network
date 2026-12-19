@@ -50,6 +50,21 @@ final class DownloadSession implements AutoCloseable {
         this.assembler = assembler;
         this.transferId = transferId;
         this.manifest = manifest;
+
+        long size = manifest.chunkSizeBytes();
+        for (int i = 0; i < manifest.chunkHashes().size(); i++) {
+            if (assembler.hasChunk(i)) {
+                verifiedBytes += Math.min(size, manifest.sizeBytes() - i * size);
+            }
+        }
+        skipVerifiedChunks();
+    }
+
+    private void skipVerifiedChunks() {
+        while (nextChunkIndex < manifest.chunkHashes().size()
+                && assembler.hasChunk(nextChunkIndex)) {
+            nextChunkIndex++;
+        }
     }
 
     String fileId() {
@@ -79,6 +94,7 @@ final class DownloadSession implements AutoCloseable {
         }
 
         nextChunkIndex++;
+        skipVerifiedChunks();
         verifiedBytes += data.length;
         revision++;
     }
