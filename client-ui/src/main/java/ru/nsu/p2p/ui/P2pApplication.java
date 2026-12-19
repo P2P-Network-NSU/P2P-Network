@@ -34,7 +34,7 @@ import ru.nsu.p2p.ui.files.SharedFilesService;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
 import ru.nsu.p2p.ui.settings.SettingsView;
 import ru.nsu.p2p.ui.stream.StreamView;
-
+import ru.nsu.p2p.ui.settings.CatalogSettingsStore;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -45,7 +45,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-
+import ru.nsu.p2p.ui.settings.AppearancePane;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.scene.control.Hyperlink;
@@ -184,8 +184,19 @@ public final class P2pApplication extends Application {
         // Главное окно
         BorderPane root = new BorderPane();
 
+        Region wallpaper = new Region();
+        wallpaper.setMouseTransparent(true);
+
+        StackPane window = new StackPane(wallpaper, root);
+
         // Окно с каталогом сети
-        CatalogView catalogScreen = new CatalogView(apis.catalog());
+        CatalogSettingsStore settingsStore =
+                new CatalogSettingsStore(directories.settings());
+
+        CatalogView catalogScreen = new CatalogView(
+                apis.catalog(),
+                settingsStore::current
+        );
 
         DownloadsView downloadsScreen = new DownloadsView(
                 apis.transfers(),
@@ -234,7 +245,16 @@ public final class P2pApplication extends Application {
         Parent streamView = new StreamView().getView();
 
         // Окно с настройками
-        Parent settingsView = new SettingsView().getView();
+        AppearancePane appearancePane = new AppearancePane(
+                window,
+                wallpaper,
+                directories.settings()
+        );
+
+        Parent settingsView = new SettingsView(
+                settingsStore,
+                appearancePane
+        ).getView();
 
         // Левое меню с кнопками
         Parent leftMenuWithButtons = createLeftMenuWithButtons(
@@ -254,7 +274,11 @@ public final class P2pApplication extends Application {
         root.setBottom(createStatusBar());
 
         // Текущая сцена
-        Scene scene = new Scene(root, DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT);
+        Scene scene = new Scene(
+                window,
+                DEFAULT_WINDOW_WIDTH,
+                DEFAULT_WINDOW_HEIGHT
+        );
 
         var stylesheet = P2pApplication.class.getResource("/styles/app.css");
 

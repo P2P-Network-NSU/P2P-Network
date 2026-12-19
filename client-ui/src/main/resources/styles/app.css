@@ -1,11 +1,50 @@
 .root {
     -fx-font-family: "Nunito";
     -fx-font-size: 20px;
+
+    /* Основные цвета */
+    -app-background: #FFFFFF;
+    -app-surface: #FFFFFF;
+    -app-sidebar: #F7F8FA;
+    -app-border: #E2E5EC;
+    -app-text: #111827;
+    -app-secondary: #6B7280;
+    -app-track: #DFE5F0;
+    -app-error: #B03030;
+
+    /* Акцентные цвета */
+    -app-accent: #5275D9;
+    -app-hover: #F0F3FF;
+    -app-selected: #D5DEFD;
+
+    /* Стандартные элементы JavaFX */
+    -fx-base: #F4F5F8;
+    -fx-background: -app-background;
+    -fx-background-color: -app-background;
+    -fx-control-inner-background: -app-surface;
+    -fx-accent: -app-accent;
+    -fx-focus-color: -app-accent;
+
+    -app-table-background: -app-surface;
+}
+
+/* Тёмная тема */
+.root.dark {
+    -app-background: #171A21;
+    -app-surface: #20242E;
+    -app-sidebar: #1B1F28;
+    -app-border: #363C49;
+    -app-text: #E5E7EB;
+    -app-secondary: #A0A8B8;
+    -app-track: #343B49;
+    -app-error: #FF8181;
+
+    -fx-base: #282E3A;
 }
 
 /* Окно с разделом "Мои файлы" */
 .my-files-view {
-    -fx-background-color: white;
+    -fx-background-color: -app-surface;
     -fx-padding: 24;
     -fx-spacing: 16;
     -fx-alignment: top-left;
@@ -20,7 +59,7 @@
 /* Кнопки в этой полоске "Мои файлы" */
 .file-actions .button {
     -fx-border-width: 2px;
-    -fx-border-color: #EBECF0;
+    -fx-border-color: -app-border;
     -fx-border-radius: 6px;
 }
 
@@ -32,36 +71,36 @@
 
 /* Путь к папке раздачи */
 .folder-path {
-    -fx-text-fill: #6b7280;
+    -fx-text-fill: -app-secondary;
 }
 
 
 /* Левое меню */
 .left-menu {
-    -fx-background-color: #F7F8FA;
+    -fx-background-color: -app-sidebar;
     -fx-padding: 10;
     -fx-spacing: 10;
     -fx-border-width: 1px 1px 0px 1px;
-    -fx-border-color: #EBECF0;
+    -fx-border-color: -app-border;
     -fx-min-width: 200px;
 }
 
 /* Кнопка */
 .button {
     -fx-min-width: 130px;
-    -fx-background-color: white;
+    -fx-background-color: -app-surface;
     -fx-cursor: hand;
     -fx-background-radius: 6px;
 }
 
 /* Наведение на кнопку */
 .button:hover {
-    -fx-background-color: #D7E0FF;
+    -fx-background-color: -app-hover;
 }
 
 /* Кнопки левого меню */
 .left-menu .button {
-    -fx-background-color: #F7F8FA;
+    -fx-background-color: -app-sidebar;
     -fx-max-width: infinity;
     -fx-alignment: center-left;
     -fx-padding: 10 20 10 20;
@@ -69,12 +108,12 @@
 
 /* Наведение на кнопки левого меню */
 .left-menu .button:hover {
-    -fx-background-color: #D7E0FF;
+    -fx-background-color: -app-hover;
 }
 
 /* Открытый раздел */
 .left-menu .button.active {
-    -fx-background-color: #D5DEFD;
+    -fx-background-color: -app-selected;
 }
 
 /*
@@ -88,10 +127,10 @@
 
 /* Таблица: фон, рамка, размер текста и высота строк */
 .files-table {
-    -fx-background-color: white;
+    -fx-background-color: -app-table-background;
     -fx-background-insets: 0;
     -fx-background-radius: 6;
-    -fx-border-color: #DCDEE5;
+    -fx-border-color: -app-border;
     -fx-border-radius: 6;
     -fx-border-width: 1;
     -fx-padding: 0;
@@ -102,7 +141,7 @@
 
 /* Общий фон шапки */
 .files-table .column-header-background {
-    -fx-background-color: #EEF2FF;
+    -fx-background-color: -app-hover;
     -fx-background-radius: 6 6 0 0;
 }
 
@@ -111,7 +150,7 @@
 .files-table .filler {
     -fx-background-color: transparent;
     -fx-pref-height: 38;
-    -fx-border-color: transparent #E7E9EF #E7E9EF transparent;
+    -fx-border-color: transparent -app-border -app-border transparent;
     -fx-border-width: 0 1 1 0;
 }
 
@@ -119,13 +158,13 @@
 .files-table .column-header .label {
     -fx-alignment: center-left;
     -fx-padding: 0 12;
-    -fx-text-fill: #374151;
+    -fx-text-fill: -app-text;
     -fx-font-weight: bold;
 }
 
 /* Убираем стандартное чередование цветов строк */
 .files-table .table-row-cell {
-    -fx-background-color: white;
+    -fx-background-color: transparent;
     -fx-background-insets: 0;
     -fx-padding: 0;
 }
@@ -135,24 +174,24 @@
     -fx-background-color: transparent;
     -fx-alignment: center-left;
     -fx-padding: 0 12;
-    -fx-text-fill: #111827;
-    -fx-border-color: transparent #E7E9EF #E7E9EF transparent;
+    -fx-text-fill: -app-text;
+    -fx-border-color: transparent -app-border -app-border transparent;
     -fx-border-width: 0 1 1 0;
 }
 
 /* Подсветка при наведении */
 .files-table .table-row-cell:filled:hover {
-    -fx-background-color: #F0F3FF;
+    -fx-background-color: -app-hover;
 }
 
 /* Выбранная строка. Правило идет после наведения */
 .files-table .table-row-cell:filled:selected {
-    -fx-background-color: #E3E9FF;
+    -fx-background-color: -app-selected;
 }
 
 /* На голубом фоне оставляем темный текст */
 .files-table .table-row-cell:filled:selected .table-cell {
-    -fx-text-fill: #111827;
+    -fx-text-fill: -app-text;
 }
 
 /* Под списком файлов оставляем чистое белое пространство */
@@ -167,7 +206,7 @@
     -fx-alignment: center-left;
     -fx-padding: 2 20 2 20;
     -fx-border-width: 1px;
-    -fx-border-color: #EBECF0;
+    -fx-border-color: -app-border;
 }
 
 .tracker-dot {
@@ -204,7 +243,7 @@
 
 /* Окно с разделом "Загрузки" */
 .downloads-view {
-    -fx-background-color: white;
+    -fx-background-color: -app-surface;
     -fx-padding: 24;
     -fx-spacing: 16;
     -fx-alignment: top-left;
@@ -212,7 +251,7 @@
 
 /* Окно с разделом "Каталог" */
 .catalog-view {
-    -fx-background-color: white;
+    -fx-background-color: -app-surface;
     -fx-padding: 24;
     -fx-spacing: 16;
     -fx-alignment: top-left;
@@ -220,7 +259,7 @@
 
 .catalog-view .button {
     -fx-border-width: 2px;
-    -fx-border-color: #EBECF0;
+    -fx-border-color: -app-border;
     -fx-border-radius: 6px;
 }
 
@@ -253,7 +292,7 @@
 /* Экран загрузок */
 .downloads-scroll,
 .downloads-scroll > .viewport {
-    -fx-background-color: white;
+    -fx-background-color: -app-surface;
     -fx-padding: 0;
     -fx-background-insets: 0;
 }
@@ -263,13 +302,13 @@
 }
 
 .downloads-view .transfer-progress {
-    -fx-accent: #5275D9;
+    -fx-accent: -app-accent;
     -fx-pref-height: 9;
     -fx-pref-width: 110;
 }
 
 .downloads-view .transfer-progress .track {
-    -fx-background-color: #DFE5F0;
+    -fx-background-color: -app-track;
     -fx-background-insets: 0;
     -fx-background-radius: 5;
 }
@@ -288,5 +327,131 @@
 
 .downloads-view .transfer-error {
     -fx-font-size: 16px;
-    -fx-text-fill: #B03030;
+    -fx-text-fill: -app-error;
+}
+
+/* Экран настроек */
+.settings-view {
+    -fx-background-color: -app-surface;
+    -fx-padding: 24;
+    -fx-spacing: 20;
+    -fx-alignment: top-left;
+}
+
+.settings-section-title {
+    -fx-font-size: 24px;
+    -fx-font-weight: bold;
+}
+
+.settings-view .choice-box {
+    -fx-pref-width: 120px;
+    -fx-background-color: -app-surface;
+    -fx-border-color: -app-border;
+    -fx-border-width: 2px;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
+    -fx-cursor: hand;
+}
+
+.settings-view .choice-box:hover {
+    -fx-border-color: -app-accent;
+}
+
+.settings-view .choice-box:focused {
+    -fx-border-color: -app-accent;
+}
+
+.settings-view .separator {
+    -fx-padding: 8 0;
+}
+
+/* Текст интерфейса */
+.label,
+.button,
+.check-box,
+.text-field,
+.choice-box {
+    -fx-text-fill: -app-text;
+}
+
+/* SVG-иконки */
+.svg-icon {
+    -fx-fill: -app-text;
+}
+
+/* Поля ввода */
+.text-field {
+    -fx-control-inner-background: -app-surface;
+    -fx-prompt-text-fill: -app-secondary;
+}
+
+/* Прозрачный фон основных экранов */
+.my-files-view,
+.catalog-view,
+.downloads-view,
+.settings-view,
+.stream-view,
+.downloads-scroll,
+.downloads-scroll > .viewport,
+.settings-scroll,
+.settings-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
+/* Нижняя панель */
+.tracker-status {
+    -fx-background-color: -app-sidebar;
+}
+
+/* Раздел настроек */
+.settings-scroll {
+    -fx-padding: 0;
+    -fx-background-insets: 0;
+}
+
+.settings-row {
+    -fx-spacing: 20;
+    -fx-alignment: center-left;
+}
+
+.settings-view .color-picker {
+    -fx-background-color: -app-surface;
+    -fx-border-color: -app-border;
+    -fx-border-width: 2px;
+    -fx-border-radius: 6px;
+    -fx-background-radius: 6px;
+    -fx-cursor: hand;
+}
+
+.settings-view .slider .thumb {
+    -fx-background-color: -app-accent;
+    -fx-cursor: hand;
+}
+
+.settings-view .slider .track {
+    -fx-background-color: -app-track;
+}
+
+.settings-view .check-box {
+    -fx-cursor: hand;
+}
+
+.settings-view .check-box:selected .box {
+    -fx-background-color: -app-accent;
+}
+
+.settings-view .check-box:selected .mark {
+    -fx-background-color: white;
+}
+
+.separator .line {
+    -fx-border-color: -app-border;
+    -fx-border-width: 1 0 0 0;
+}
+
+.files-table .virtual-flow,
+.files-table .clipped-container,
+.files-table .sheet,
+.files-table .placeholder {
+    -fx-background-color: transparent;
 }
