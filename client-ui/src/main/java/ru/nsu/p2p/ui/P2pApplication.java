@@ -46,6 +46,17 @@ import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
+import javafx.scene.control.Hyperlink;
+import javafx.scene.control.Tooltip;
+
+import java.net.UnknownHostException;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
+
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
 // Stage - Окно
@@ -77,28 +88,28 @@ public final class P2pApplication extends Application {
 
     private static ClientApis apis;
     private static PeerAddress trackerAddress;
-    private static PeerAddress myAddress;
+    private static Supplier<CompletionStage<PeerAddress>> resolvePeer;
     private static boolean demoMode;
 
     /**
-     * Запускает графический интерфейс с переданными реализациями API.
+     * Запускает графический интерфейс клиентского приложения.
      *
-     * @param args           аргументы командной строки
-     * @param apis           набор интерфейсов клиентского ядра
+     * @param args аргументы командной строки
+     * @param apis интерфейсы клиентского ядра
      * @param trackerAddress адрес трекера
-     * @param myAddress      адрес локального пира
-     * @param demoMode       признак запуска в демонстрационном режиме
+     * @param resolvePeer операция определения адреса локального пира
+     * @param demoMode признак демонстрационного режима
      */
     public static void launchUi(
             String[] args,
             ClientApis apis,
             PeerAddress trackerAddress,
-            PeerAddress myAddress,
+            Supplier<CompletionStage<PeerAddress>> resolvePeer,
             boolean demoMode
     ) {
         P2pApplication.apis = apis;
         P2pApplication.trackerAddress = trackerAddress;
-        P2pApplication.myAddress = myAddress;
+        P2pApplication.resolvePeer = resolvePeer;
         P2pApplication.demoMode = demoMode;
 
         Application.launch(P2pApplication.class, args);
@@ -113,7 +124,12 @@ public final class P2pApplication extends Application {
     private final ExecutorService fileExecutor =
             Executors.newSingleThreadExecutor();
 
-    private ClientSettings settings;
+    private Hyperlink retryLink;
+
+    private boolean connecting;
+
+    private final BooleanProperty clientReady =
+            new SimpleBooleanProperty(false);
     private Subscription eventsSubscription;
     private int statusRevision = -1;
     private boolean stopping;
@@ -133,6 +149,7 @@ public final class P2pApplication extends Application {
 
         var args = getParameters().getNamed();
         ClientDirectories directories;
+        String peerId;
 
         try {
             Path clientDirectory = Path.of(System.getProperty("user.home"), ".p2p-client-NSU");
@@ -156,13 +173,7 @@ public final class P2pApplication extends Application {
             }
 
             directories = prepareDirectories(clientDirectory);
-            String peerId = loadOrCreatePeerId(directories.settings());
-
-            settings = new ClientSettings(
-                    trackerAddress, myAddress, peerId,
-                    directories.temp(), directories.shared(),
-                    5_000, 5_000, 5_000, 10
-            );
+            peerId = loadOrCreatePeerId(directories.settings());
         } catch (IOException | IllegalArgumentException error) {
             showStartupError(stage, error.getMessage());
             return;
@@ -270,28 +281,82 @@ public final class P2pApplication extends Application {
         stage.show();
 
         subscribeToEvents(downloadsScreen, myFilesScreen);
+        Runnable connect = () -> connect(
+                stage,
+                directories,
+                peerId,
+                myFilesScreen,
+                downloadsScreen
+        );
+
+        retryLink.setOnAction(event -> connect.run());
+
+        connect.run();
+    }
+
+    /**
+     * Выполняет попытку подключения клиента к трекеру.
+     * При ошибке предоставляет возможность повторного подключения.
+     */
+    private void connect(
+            Stage stage,
+            ClientDirectories directories,
+            String peerId,
+            MyFilesView myFilesScreen,
+            DownloadsView downloadsScreen
+    ) {
+        if (stopping || connecting || clientReady.get()) {
+            return;
+        }
+
+        connecting = true;
+        retryLink.setVisible(false);
+        trackerStatusLabel.setTooltip(null);
+
         showTrackerStatus(ConnectionState.CONNECTING);
+
+        if (!demoMode) {
+            ipAddressLabel.setText("Мой адрес: —");
+        }
+
         ApiResponses.request(
-                () -> apis.lifecycle().start(settings).thenCompose(ignored -> apis.lifecycle().getStatus()),
+                () -> resolvePeer.get().thenComposeAsync(
+                        peer -> startCore(peer, directories, peerId),
+                        ApiResponses.FX_THREAD
+                ),
                 (snapshot, error) -> {
+                    connecting = false;
+
                     if (stopping) {
                         return;
                     }
 
-                    myFilesScreen.initializeSharing(
-                            error == null && !demoMode && snapshot.peerServerRunning()
-                    );
-
                     if (error != null) {
+                        myFilesScreen.initializeSharing(false);
                         showTrackerStatus(ConnectionState.OFFLINE);
 
-                        Alert alert = new Alert(Alert.AlertType.ERROR);
-                        alert.initOwner(stage);
-                        alert.setHeaderText("Не удалось запустить клиент");
-                        alert.setContentText(ApiResponses.message(error));
-                        alert.show();
+                        String reason = ApiResponses.message(error);
+
+                        if (error instanceof UnknownHostException) {
+                            trackerStatusLabel.setText(
+                                    "Адрес трекера не найден"
+                            );
+
+                            reason = "Проверьте DNS или запись для "
+                                    + trackerAddress.host()
+                                    + " в файле hosts.";
+                        }
+
+                        trackerStatusLabel.setTooltip(new Tooltip(reason));
+                        retryLink.setVisible(true);
                         return;
                     }
+
+                    clientReady.set(true);
+
+                    myFilesScreen.initializeSharing(
+                            !demoMode && snapshot.peerServerRunning()
+                    );
 
                     showClientStatus(snapshot);
                     downloadsScreen.refreshTransfers();
@@ -300,16 +365,54 @@ public final class P2pApplication extends Application {
                         Alert alert = new Alert(Alert.AlertType.WARNING);
                         alert.initOwner(stage);
                         alert.setHeaderText("Пир-сервер недоступен");
+
                         alert.setContentText(
                                 snapshot.lastError() != null
                                         ? snapshot.lastError().message()
                                         : "Скачивание доступно, раздача файлов отключена."
                         );
+
                         alert.show();
-                        return;
                     }
                 }
         );
+    }
+
+    /**
+     * Формирует конфигурацию и запускает клиентское ядро
+     * после определения адреса локального пира.
+     */
+    private CompletionStage<ClientStatusSnapshot> startCore(
+            PeerAddress peer,
+            ClientDirectories directories,
+            String peerId
+    ) {
+        if (stopping) {
+            return CompletableFuture.failedFuture(
+                    new CancellationException()
+            );
+        }
+
+        if (!demoMode) {
+            ipAddressLabel.setText(
+                    "Мой адрес: " + peer.host() + ":" + peer.port()
+            );
+        }
+
+        ClientSettings settings = new ClientSettings(
+                trackerAddress,
+                peer,
+                peerId,
+                directories.temp(),
+                directories.shared(),
+                5_000,
+                5_000,
+                5_000,
+                10
+        );
+
+        return apis.lifecycle().start(settings)
+                .thenCompose(ignored -> apis.lifecycle().getStatus());
     }
 
     /**
@@ -411,7 +514,7 @@ public final class P2pApplication extends Application {
         alert.showAndWait();
     }
 
-    private static Parent createLeftMenuWithButtons(
+    private Parent createLeftMenuWithButtons(
             BorderPane root,
             Parent myFilesView,
             CatalogView catalogScreen,
@@ -425,6 +528,9 @@ public final class P2pApplication extends Application {
         Button myFilesButton = new Button("Мои файлы");
         Button streamButton = new Button("Стриминг");
         Button settingsButton = new Button("Настройки");
+
+        catalogNetworkButton.disableProperty().bind(clientReady.not());
+        downloadsButton.disableProperty().bind(clientReady.not());
 
         // Добавление к ним SVG иконок
         catalogNetworkButton.setGraphic(createIcon("/icons/network.svg"));
@@ -530,7 +636,14 @@ public final class P2pApplication extends Application {
         trackerStatusDot.getStyleClass().add("tracker-dot");
 
         ipAddressLabel = new Label(
-                demoMode ? "Сеть отключена" : "Мой адрес: " + myAddress.host() + ":" + myAddress.port()
+                demoMode ? "Сеть отключена" : "Мой адрес: —"
+        );
+
+        retryLink = new Hyperlink("Повторить");
+        retryLink.setVisible(false);
+
+        retryLink.managedProperty().bind(
+                retryLink.visibleProperty()
         );
 
         downloadSpeedLabel = new Label();
@@ -543,6 +656,7 @@ public final class P2pApplication extends Application {
                 trackerStatusDot,
                 new Label(demoMode ? "Трекер (демо):" : "Трекер:"),
                 trackerStatusLabel,
+                retryLink,
                 new Separator(Orientation.VERTICAL),
                 ipAddressLabel,
                 new Separator(Orientation.VERTICAL),

@@ -6,6 +6,11 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Supplier;
+
 import ru.nsu.p2p.client.core.P2PClientCore;
 import ru.nsu.p2p.common.model.PeerAddress;
 import ru.nsu.p2p.demo.DemoClient;
@@ -22,7 +27,7 @@ public final class Main {
     private Main() {
     }
 
-    public static void main(String[] args) throws IOException {
+    public static void main(String[] args) {
         var demoMode = DemoMode.fromArgs(args);
 
         var tracker = new PeerAddress(
@@ -30,21 +35,30 @@ public final class Main {
                 readPort(args, "trackerPort", DEFAULT_TRACKER_PORT)
         );
 
-        String host = option(args, "peerHost", null);
-
-        if (host == null) {
-            host = demoMode.isPresent() ? "localhost" : detectPeerHost(tracker);
-        }
-
-        var peer = new PeerAddress(
-                host,
-                readPort(args, "peerPort", DEFAULT_PEER_PORT)
+        String peerHost = option(
+                args, "peerHost",
+                demoMode.isPresent() ? "localhost" : null
         );
+
+        int peerPort = readPort(args, "peerPort", DEFAULT_PEER_PORT);
+
+        Supplier<CompletionStage<PeerAddress>> resolvePeer = () ->
+                CompletableFuture.supplyAsync(() -> {
+                    try {
+                        String host = peerHost != null
+                                ? peerHost
+                                : detectPeerHost(tracker);
+
+                        return new PeerAddress(host, peerPort);
+                    } catch (IOException error) {
+                        throw new CompletionException(error);
+                    }
+                }, Thread::startVirtualThread);
 
         if (demoMode.isPresent()) {
             try (var demo = new DemoClient(demoMode.get())) {
                 var apis = new ClientApis(demo, demo, demo, demo, demo);
-                P2pApplication.launchUi(args, apis, tracker, peer, true);
+                P2pApplication.launchUi(args, apis, tracker, resolvePeer, true);
             }
             return;
         }
@@ -53,7 +67,7 @@ public final class Main {
 
         try {
             var apis = new ClientApis(core, core, core, core, core);
-            P2pApplication.launchUi(args, apis, tracker, peer, false);
+            P2pApplication.launchUi(args, apis, tracker, resolvePeer, false);
         } finally {
             core.shutdown().toCompletableFuture().join();
         }
