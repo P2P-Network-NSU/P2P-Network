@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -61,6 +62,7 @@ import ru.nsu.p2p.common.protocol.ProtocolRules;
 import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.PublishRequest;
 import ru.nsu.p2p.common.transfer.ShareState;
+import ru.nsu.p2p.common.transfer.TransferState;
 import ru.nsu.p2p.common.utils.HashUtils;
 
 @Timeout(10)
@@ -567,6 +569,204 @@ class P2PClientCoreTest {
             verify(gateway, never()).getPeers(anyString());
         } finally {
             pendingManifest.cancel(true);
+        }
+    }
+
+    @Test
+    void pauseAndResumeRestartPeerLookupForSameDownload() throws Exception {
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+
+        var manifest = new FileManifest(
+            fileId,
+            "book.bin",
+            content.length,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId),
+            "application/octet-stream"
+        );
+
+        Path destination = Files.createDirectory(
+            directories.resolve("downloads")
+        );
+
+        var firstLookupStarted = new CountDownLatch(1);
+        var secondLookupStarted = new CountDownLatch(1);
+
+        var firstLookup = new CompletableFuture<PeerList>();
+        var secondLookup = new CompletableFuture<PeerList>();
+
+        when(gateway.register(
+            settings.peerId(),
+            settings.advertisedPeerAddress()
+        )).thenReturn(
+            CompletableFuture.completedFuture(Duration.ofSeconds(30))
+        );
+
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        when(gateway.getManifest(fileId))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(gateway.getPeers(fileId))
+            .thenAnswer(call -> {
+                firstLookupStarted.countDown();
+                return firstLookup;
+            })
+            .thenAnswer(call -> {
+                secondLookupStarted.countDown();
+                return secondLookup;
+            });
+
+        try {
+            core.start(settings)
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+            var started = core.start(
+                new DownloadRequest(fileId, destination.toString())
+            ).toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            String transferId = started.transferId();
+
+            assertTrue(
+                firstLookupStarted.await(3, TimeUnit.SECONDS),
+                "Первая попытка не запросила список пиров"
+            );
+
+            var paused = core.pause(transferId)
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+            assertEquals(TransferState.PAUSED, paused.state());
+            assertEquals(transferId, paused.transferId());
+
+            assertEquals(
+                paused,
+                core.get(transferId)
+                    .toCompletableFuture()
+                    .get(3, TimeUnit.SECONDS)
+            );
+
+            var resumed = core.resume(transferId)
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+            assertEquals(TransferState.QUEUED, resumed.state());
+            assertEquals(transferId, resumed.transferId());
+            assertTrue(resumed.revision() > paused.revision());
+
+            assertTrue(
+                secondLookupStarted.await(3, TimeUnit.SECONDS),
+                "После продолжения не был повторно запрошен список пиров"
+            );
+
+            var transfers = core.list()
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+            assertEquals(1, transfers.size());
+            assertEquals(transferId, transfers.getFirst().transferId());
+
+            verify(gateway).getManifest(fileId);
+        } finally {
+            firstLookup.cancel(true);
+            secondLookup.cancel(true);
+        }
+    }
+
+    @Test
+    void automaticallyRetriesPeerLookupWhenNoPeersAreAvailable()
+        throws Exception {
+
+        byte[] content = {10, 20, 30};
+        String fileId = HashUtils.computeSha256(content);
+
+        var manifest = new FileManifest(
+            fileId,
+            "book.bin",
+            content.length,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of(fileId),
+            "application/octet-stream"
+        );
+
+        Path destination = Files.createDirectory(
+            directories.resolve("downloads")
+        );
+
+        var retrySettings = new ClientSettings(
+            settings.trackerAddress(),
+            settings.advertisedPeerAddress(),
+            settings.peerId(),
+            settings.cacheDirectory(),
+            settings.sharedDirectory(),
+            settings.connectTimeoutMs(),
+            settings.trackerReadTimeOutMs(),
+            settings.chunkTimeoutMs(),
+            1
+        );
+
+        var secondLookupStarted = new CountDownLatch(1);
+        var pendingPeers = new CompletableFuture<PeerList>();
+
+        when(gateway.register(
+            retrySettings.peerId(),
+            retrySettings.advertisedPeerAddress()
+        )).thenReturn(
+            CompletableFuture.completedFuture(Duration.ofSeconds(30))
+        );
+
+        lenient().when(gateway.heartbeat(any(), any()))
+            .thenReturn(CompletableFuture.completedFuture(null));
+
+        when(gateway.getManifest(fileId))
+            .thenReturn(CompletableFuture.completedFuture(manifest));
+
+        when(gateway.getPeers(fileId))
+            .thenReturn(CompletableFuture.completedFuture(
+                new PeerList(fileId, List.of())
+            ))
+            .thenAnswer(call -> {
+                secondLookupStarted.countDown();
+                return pendingPeers;
+            });
+
+        try {
+            core.start(retrySettings)
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+            var started = core.start(
+                new DownloadRequest(fileId, destination.toString())
+            ).toCompletableFuture().get(3, TimeUnit.SECONDS);
+
+            assertTrue(
+                secondLookupStarted.await(5, TimeUnit.SECONDS),
+                "Ядро не повторило поиск пиров автоматически"
+            );
+
+            var transfers = core.list()
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+            assertEquals(1, transfers.size());
+
+            assertEquals(
+                started.transferId(),
+                transfers.getFirst().transferId()
+            );
+
+            verify(gateway).getManifest(fileId);
+            verify(gateway, times(2)).getPeers(fileId);
+
+            core.shutdown()
+                .toCompletableFuture()
+                .get(3, TimeUnit.SECONDS);
+
+        } finally {
+            pendingPeers.cancel(true);
         }
     }
 }
