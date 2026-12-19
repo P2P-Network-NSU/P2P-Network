@@ -81,6 +81,7 @@ public class MyFilesView {
     private boolean sharingEnabled;
     private boolean sharingPending;
     private boolean fileDialogOpen;
+    private boolean trackerOffline;
 
     private String localStatus = "Ожидание подключения";
 
@@ -137,11 +138,31 @@ public class MyFilesView {
     }
 
     /**
-     * Настраивает сетевую раздачу после запуска клиента.
+     * Обновляет состояния локальных файлов при потере
+     * соединения с трекером.
+     * Сохраняет уже запущенные раздачи.
+     */
+    public void trackerDisconnected() {
+        trackerOffline = true;
+        sharingPending = false;
+
+        shareMessageLabel.setText("");
+        setLocalStatus("Ожидание подключения");
+    }
+
+    /**
+     * Настраивает сетевую раздачу после запуска клиента
+     * или восстановления соединения с трекером.
      *
      * @param enabled доступна ли сетевая раздача
      */
     public void initializeSharing(boolean enabled) {
+        if (enabled && !trackerOffline
+                && (sharingEnabled || sharingPending)) {
+            return;
+        }
+
+        trackerOffline = false;
         sharingPending = enabled;
 
         if (!enabled) {
@@ -158,7 +179,8 @@ public class MyFilesView {
      * текущих локальных операций.
      */
     private void startSharingIfReady() {
-        if (!sharingPending || fileDialogOpen || isFileOperationRunning()) {
+        if (!sharingPending || fileDialogOpen || isFileOperationRunning()
+                || shareOperationRunning.get()) {
             return;
         }
 
@@ -195,10 +217,12 @@ public class MyFilesView {
     }
 
     /**
-     * Сканирует папку раздач и публикует обнаруженные файлы.
+     * Сканирует папку раздач и публикует обнаруженные файлы
+     * при наличии подключения к трекеру.
      */
     private void refreshShares() {
-        if (!sharingEnabled) {
+        if (!sharingEnabled || trackerOffline || sharingPending
+                || shareOperationRunning.get()) {
             return;
         }
 
@@ -207,23 +231,35 @@ public class MyFilesView {
         shareMessageLabel.setText("Подготовка файлов к публикации…");
 
         ApiResponses.request(shareApi::refreshShares, (shares, error) -> {
-            shareOperationRunning.set(false);
+            if (error == null) {
+                shares.forEach(this::saveShare);
+            }
 
-            if (error != null) {
+            if (trackerOffline || sharingPending) {
+                updateShareDetails();
+            } else if (error != null) {
                 setLocalStatus("Нет подтверждения");
 
                 shareMessageLabel.setText(
                         "Ошибка публикации. " + ApiResponses.message(error)
                                 + " Нажмите «Обновить» для повторной попытки."
                 );
-                return;
+            } else {
+                setLocalStatus("Только локально");
+                shareMessageLabel.setText("");
             }
 
-            shares.forEach(this::saveShare);
-            setLocalStatus("Только локально");
-
-            shareMessageLabel.setText("");
+            finishShareOperation();
         });
+    }
+
+    /**
+     * Завершает текущую операцию с раздачами и запускает
+     * отложенную публикацию при необходимости.
+     */
+    private void finishShareOperation() {
+        shareOperationRunning.set(false);
+        startSharingIfReady();
     }
 
     /**
@@ -322,13 +358,15 @@ public class MyFilesView {
 
                 if (empty || state == null) {
                     setText(empty ? null : localStatus);
-                    setStyle("-fx-alignment: center;");
+                    setStyle(empty
+                            ? ""
+                            : "-fx-alignment: center; -fx-text-fill: #d69e2e;");
                     return;
                 }
 
                 String color = switch (state) {
                     case PREPARING -> "#ecc94b";
-                    case SHARING -> "#48bb78";
+                    case SHARING -> trackerOffline ? "#dd8a23" : "#48bb78";
                     case STOPPED -> "#a0aec0";
                     case FAILED -> "#f56565";
                 };
@@ -424,6 +462,14 @@ public class MyFilesView {
         refreshButton.setGraphic(createIcon("/icons/refresh.svg"));
     }
 
+    /**
+     * Проверяет доступность управления выбранной раздачей.
+     */
+    private boolean canControlShare(ShareSnapshot share) {
+        return share != null && (share.state() == ShareState.SHARING
+                || (share.state() == ShareState.STOPPED && !trackerOffline));
+    }
+
     private void configureSharing() {
         toggleShareButton.setOnAction(event -> {
             SharedFileItem selected =
@@ -435,7 +481,7 @@ public class MyFilesView {
 
             ShareSnapshot share = sharesByName.get(selected.getName());
 
-            if (share == null) {
+            if (!canControlShare(share)) {
                 return;
             }
 
@@ -448,17 +494,16 @@ public class MyFilesView {
                             ? shareApi.stopShare(share.shareId())
                             : shareApi.resumeShare(share.shareId()),
                     (updatedShare, error) -> {
-                        shareOperationRunning.set(false);
-
-                        if (error != null) {
+                        if (error == null) {
+                            showShare(updatedShare);
+                            shareMessageLabel.setText("");
+                        } else if (!sharingPending && (isSharing || !trackerOffline)) {
                             shareMessageLabel.setText(
                                     "Ошибка раздачи. " + ApiResponses.message(error)
                             );
-                            return;
                         }
 
-                        showShare(updatedShare);
-                        shareMessageLabel.setText("");
+                        finishShareOperation();
                     }
             );
         });
@@ -469,8 +514,18 @@ public class MyFilesView {
                 "Не удалось прочитать папку раздач",
                 sharedFilesService::listFileItems,
                 items -> {
+                    SharedFileItem selected =
+                            files.getSelectionModel().getSelectedItem();
+
                     files.getItems().setAll(items);
                     files.getSelectionModel().clearSelection();
+
+                    if (!showCount && selected != null) {
+                        items.stream()
+                                .filter(item -> item.getName().equals(selected.getName()))
+                                .findFirst()
+                                .ifPresent(item -> files.getSelectionModel().select(item));
+                    }
 
                     if (showCount) {
                         statusLabel.setText(
@@ -701,9 +756,7 @@ public class MyFilesView {
 
         ShareSnapshot share = sharesByName.get(selected.getName());
 
-        boolean canControl = share != null
-                && (share.state() == ShareState.SHARING
-                || share.state() == ShareState.STOPPED);
+        boolean canControl = canControlShare(share);
 
         toggleShareButton.setVisible(canControl);
         toggleShareButton.setManaged(canControl);
@@ -735,10 +788,16 @@ public class MyFilesView {
         );
     }
 
-    private static String formatShareState(ShareState state) {
+    private String formatShareState(ShareState state) {
         return switch (state) {
-            case PREPARING -> "Подготовка…";
-            case SHARING -> "Раздаётся";
+            case PREPARING -> trackerOffline
+                    ? "Ожидание подключения"
+                    : "Подготовка…";
+
+            case SHARING -> trackerOffline
+                    ? "Раздаётся напрямую"
+                    : "Раздаётся";
+
             case STOPPED -> "Остановлена";
             case FAILED -> "Ошибка";
         };

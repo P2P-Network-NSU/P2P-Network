@@ -380,11 +380,7 @@ public final class P2pApplication extends Application {
 
                     clientReady.set(true);
 
-                    myFilesScreen.initializeSharing(
-                            !demoMode && snapshot.peerServerRunning()
-                    );
-
-                    showClientStatus(snapshot);
+                    showClientStatus(snapshot, myFilesScreen);
                     downloadsScreen.refreshTransfers();
 
                     if (!demoMode && !snapshot.peerServerRunning()) {
@@ -487,7 +483,7 @@ public final class P2pApplication extends Application {
 
             @Override
             public void onClientStatusUpdated(ClientStatusSnapshot snapshot) {
-                showEvent(() -> showClientStatus(snapshot));
+                showEvent(() -> showClientStatus(snapshot, myFiles));
             }
         });
     }
@@ -500,13 +496,31 @@ public final class P2pApplication extends Application {
         });
     }
 
-    private void showClientStatus(ClientStatusSnapshot snapshot) {
-        if (snapshot.revision() >= statusRevision) {
-            statusRevision = snapshot.revision();
-            showTrackerStatus(snapshot.trackerConnectionState());
+    /**
+     * Обновляет состояние подключения к трекеру
+     * и доступность публикации локальных файлов.
+     */
+    private void showClientStatus(
+            ClientStatusSnapshot snapshot,
+            MyFilesView myFiles
+    ) {
+        if (snapshot.revision() <= statusRevision) {
+            return;
+        }
+
+        statusRevision = snapshot.revision();
+
+        ConnectionState state = snapshot.trackerConnectionState();
+        showTrackerStatus(state);
+
+        boolean canShare = !demoMode && snapshot.peerServerRunning();
+
+        if (state == ConnectionState.ONLINE) {
+            myFiles.initializeSharing(canShare);
+        } else if (state == ConnectionState.OFFLINE && canShare) {
+            myFiles.trackerDisconnected();
         }
     }
-
     private record ClientDirectories(Path shared, Path downloads, Path settings, Path temp) {
     }
 
