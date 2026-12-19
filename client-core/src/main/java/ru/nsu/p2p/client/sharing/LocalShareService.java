@@ -132,7 +132,14 @@ public final class LocalShareService implements ShareService{
 
     @Override
     public CompletionStage<ShareSnapshot> resumeShare(String shareId) {
-        return withShareSession(shareId, ShareSession::resume);
+        return withShareSession(shareId, ShareSession::resume)
+                .thenCompose(snapshot -> {
+                    ShareSession session = catalog.findByShareId(shareId)
+                            .orElseThrow();
+
+                    return publishIfNeeded(session)
+                            .thenApply(ignored -> session.snapshot());
+                });
     }
 
     @Override
@@ -215,6 +222,19 @@ public final class LocalShareService implements ShareService{
     ) {
         return manifestPublisher.publish(session.getFile().manifest(), title, description)
             .thenRun(() -> publishedShareIds.add(session.getShareId()));
+    }
+
+    /**
+     * Повторно публикует активные раздачи
+     * после восстановления подключения к трекеру.
+     */
+    public CompletionStage<Void> republishActiveShares() {
+        return enqueuePublication(() -> {
+            publishedShareIds.clear();
+            return CompletableFuture.completedFuture(null);
+        }).thenCompose(ignored ->
+                publishDiscoveredShares(catalog.listSessions())
+        );
     }
 
     private CompletionStage<Void> publishIfNeeded(ShareSession session) {

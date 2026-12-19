@@ -285,7 +285,11 @@ public final class P2PClientCore implements
                         : Collections::emptyList
                 );
 
-                run.heartbeat.start(interval);
+                run.heartbeat.start(
+                        interval,
+                        settings,
+                        error -> onHeartbeat(run, peerError, error)
+                );
 
                 run.downloadRetryScheduler.start(
                     Duration.ofSeconds(settings.peerRefreshIntervalSec())
@@ -302,6 +306,51 @@ public final class P2PClientCore implements
 
             run.started.complete(null);
         });
+    }
+
+    /**
+     * Обрабатывает результат проверки подключения к трекеру.
+     * Уведомляет подписчиков только при изменении состояния.
+     */
+    private void onHeartbeat(
+            ClientRun run,
+            OperationError peerError,
+            Throwable error
+    ) {
+        synchronized (lifecycleLock) {
+            if (currentRun != run
+                    || lifecycleState != LifecycleState.RUNNING) {
+                return;
+            }
+
+            ConnectionState state = error == null
+                    ? ConnectionState.ONLINE
+                    : ConnectionState.OFFLINE;
+
+            if (currentStatus.get().trackerConnectionState() == state) {
+                return;
+            }
+
+            updateStatus(
+                    state,
+                    peerError == null,
+                    error == null
+                            ? peerError
+                            : extractOperationError(unwrap(error))
+            );
+
+            if (state == ConnectionState.ONLINE && peerError == null) {
+                run.sharing.republishActiveShares()
+                        .exceptionally(failure -> {
+                            System.getLogger(getClass().getName()).log(
+                                    System.Logger.Level.WARNING,
+                                    "Ошибка повторной публикации",
+                                    failure
+                            );
+                            return null;
+                        });
+            }
+        }
     }
 
     private void requireStarting(ClientRun run) {
