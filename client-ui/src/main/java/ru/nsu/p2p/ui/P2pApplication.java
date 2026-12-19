@@ -179,7 +179,10 @@ public final class P2pApplication extends Application {
             return;
         }
 
-        SharedFilesService sharedFilesService = new SharedFilesService(directories.shared());
+        SharedFilesService sharedFilesService = new SharedFilesService(
+                directories.shared(),
+                directories.temp()
+        );
 
         // Главное окно
         BorderPane root = new BorderPane();
@@ -356,7 +359,6 @@ public final class P2pApplication extends Application {
                     }
 
                     if (error != null) {
-                        myFilesScreen.initializeSharing(false);
                         showTrackerStatus(ConnectionState.OFFLINE);
 
                         String reason = ApiResponses.message(error);

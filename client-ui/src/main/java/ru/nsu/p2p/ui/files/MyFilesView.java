@@ -71,14 +71,18 @@ public class MyFilesView {
 
     private final SharedFilesService sharedFilesService;
     private final ShareApi shareApi;
-    private final Label shareMessageLabel = new Label("Запуск клиента…");
+    private final Label shareMessageLabel = new Label();
     private final ObservableMap<String, ShareSnapshot> sharesByName =
             FXCollections.observableHashMap();
 
     private final BooleanProperty shareOperationRunning =
-            new SimpleBooleanProperty(true);
+            new SimpleBooleanProperty(false);
 
     private boolean sharingEnabled;
+    private boolean sharingPending;
+    private boolean fileDialogOpen;
+
+    private String localStatus = "Ожидание подключения";
 
     private final VBox statusBar = new VBox();
 
@@ -133,19 +137,61 @@ public class MyFilesView {
     }
 
     /**
-     * Настраивает доступность сетевой раздачи после запуска клиента.
+     * Настраивает сетевую раздачу после запуска клиента.
      *
-     * @param enabled доступна ли раздача файлов
+     * @param enabled доступна ли сетевая раздача
      */
     public void initializeSharing(boolean enabled) {
-        sharingEnabled = enabled;
+        sharingPending = enabled;
 
-        if (enabled) {
-            refreshShares();
-        } else {
-            shareOperationRunning.set(false);
-            shareMessageLabel.setText("");
+        if (!enabled) {
+            sharingEnabled = false;
+            setLocalStatus("Только локально");
+            return;
         }
+
+        startSharingIfReady();
+    }
+
+    /**
+     * Запускает публикацию файлов после завершения
+     * текущих локальных операций.
+     */
+    private void startSharingIfReady() {
+        if (!sharingPending || fileDialogOpen || isFileOperationRunning()) {
+            return;
+        }
+
+        sharingPending = false;
+        sharingEnabled = true;
+
+        setLocalStatus("Ожидает публикации");
+        loadFiles(false);
+    }
+
+    /**
+     * Выполняет действие с файловым диалогом,
+     * откладывая первоначальную публикацию файлов.
+     */
+    private void runFileDialog(Runnable action) {
+        fileDialogOpen = true;
+
+        try {
+            action.run();
+        } finally {
+            fileDialogOpen = false;
+            startSharingIfReady();
+        }
+    }
+
+    /**
+     * Обновляет состояние файлов, для которых ядро
+     * ещё не предоставило сведения о раздаче.
+     */
+    private void setLocalStatus(String text) {
+        localStatus = text;
+        files.refresh();
+        updateShareDetails();
     }
 
     /**
@@ -157,20 +203,24 @@ public class MyFilesView {
         }
 
         shareOperationRunning.set(true);
+        setLocalStatus("Подготовка…");
         shareMessageLabel.setText("Подготовка файлов к публикации…");
 
         ApiResponses.request(shareApi::refreshShares, (shares, error) -> {
             shareOperationRunning.set(false);
 
             if (error != null) {
+                setLocalStatus("Нет подтверждения");
+
                 shareMessageLabel.setText(
                         "Ошибка публикации. " + ApiResponses.message(error)
+                                + " Нажмите «Обновить» для повторной попытки."
                 );
                 return;
             }
 
             shares.forEach(this::saveShare);
-            updateShareDetails();
+            setLocalStatus("Только локально");
 
             shareMessageLabel.setText("");
         });
@@ -271,7 +321,7 @@ public class MyFilesView {
                 super.updateItem(state, empty);
 
                 if (empty || state == null) {
-                    setText(empty ? null : "—");
+                    setText(empty ? null : localStatus);
                     setStyle("-fx-alignment: center;");
                     return;
                 }
@@ -358,8 +408,13 @@ public class MyFilesView {
 
         toggleShareButton.disableProperty().bind(busy);
 
-        deleteButton.setOnAction(event -> deleteSelectedFile());
-        addFileButton.setOnAction(event -> chooseAndCopyFile());
+        deleteButton.setOnAction(event ->
+                runFileDialog(this::deleteSelectedFile)
+        );
+
+        addFileButton.setOnAction(event ->
+                runFileDialog(this::chooseAndCopyFile)
+        );
         openFolderButton.setOnAction(event -> openSharedFolder());
         refreshButton.setOnAction(event -> refreshFiles());
 
@@ -410,7 +465,8 @@ public class MyFilesView {
     }
 
     private void loadFiles(boolean showCount) {
-        runFileTask("Не удалось прочитать папку раздач",
+        runFileTask(
+                "Не удалось прочитать папку раздач",
                 sharedFilesService::listFileItems,
                 items -> {
                     files.getItems().setAll(items);
@@ -420,10 +476,11 @@ public class MyFilesView {
                         statusLabel.setText(
                                 "Список файлов обновлён (" + items.size() + ")"
                         );
-
-                        refreshShares();
                     }
-                });
+
+                    refreshShares();
+                }
+        );
     }
 
     private Parent createLayout() {
@@ -567,7 +624,7 @@ public class MyFilesView {
             return;
         }
 
-        statusLabel.setText("Выбранный файл: " + selectedItem.getName());
+        statusLabel.setText(selectedItem.getName());
         fileSizeLabel.setText("Размер: " + DataSizeFormatters.formatMiBValue(selectedItem.getSize()) + " МиБ");
         updateShareDetails();
 
@@ -630,6 +687,8 @@ public class MyFilesView {
     private void finishFileTask() {
         addFileButton.setText("Добавить файл...");
         fileOperationRunning.set(false);
+
+        startSharingIfReady();
     }
 
     private void updateShareDetails() {
@@ -650,7 +709,7 @@ public class MyFilesView {
         toggleShareButton.setManaged(canControl);
 
         if (share == null) {
-            shareStateLabel.setText("Состояние раздачи неизвестно");
+            shareStateLabel.setText("Состояние: " + localStatus);
             activeUploadsLabel.setText("");
             return;
         }
