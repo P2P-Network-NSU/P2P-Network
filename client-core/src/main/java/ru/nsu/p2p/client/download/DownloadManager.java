@@ -206,18 +206,34 @@ public final class DownloadManager implements DownloadService {
         }
     }
 
+    /**
+     * Обрабатывает ошибку очередной попытки скачивания.
+     * При временной недоступности трекера сохраняет прогресс
+     * и переводит загрузку в ожидание повторного поиска источников.
+     */
     private void recordFailure(DownloadSession session, Throwable cause) {
-        if (session.snapshot().state() == TransferState.WAITING_FOR_PEERS) {
+        TransferState state = session.snapshot().state();
+
+        if (state == TransferState.WAITING_FOR_PEERS) {
             return;
         }
 
         if (cause instanceof ClientOperationException failure) {
-            session.fail(failure.getError());
+            OperationError error = failure.getError();
+
+            if (state == TransferState.QUEUED
+                    && error.code() == ErrorCode.TRACKER_UNAVAILABLE
+                    && error.retryable()) {
+                session.waitingForPeers();
+                return;
+            }
+
+            session.fail(error);
         } else {
             session.fail(new OperationError(
-                ErrorCode.INVALID_STATE,
-                "Непредвиденная ошибка загрузки: " + cause,
-                false
+                    ErrorCode.INVALID_STATE,
+                    "Непредвиденная ошибка загрузки: " + cause,
+                    false
             ));
         }
     }
