@@ -28,6 +28,8 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Function;
+import javafx.scene.Node;
+import ru.nsu.p2p.common.api.TransferApi;
 
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
@@ -51,7 +53,14 @@ final class TransfersPane extends VBox {
     private final Label failure = detail();
     private final Button openFolder = new Button("Открыть папку", createIcon("/icons/folder.svg"));
 
-    TransfersPane() {
+    private final Button pauseButton = new Button();
+
+    private final Node pauseIcon = createIcon("/icons/pause.svg");
+    private final Node resumeIcon = createIcon("/icons/start-sharing.svg");
+
+    private final Map<String, String> pendingActions = new HashMap<>();
+
+    TransfersPane(TransferApi transferApi) {
         super(12);
         configureTable();
         refreshError.getStyleClass().add("transfer-error");
@@ -60,8 +69,13 @@ final class TransfersPane extends VBox {
         path.getStyleClass().add("folder-path");
 
         HBox.setHgrow(title, Priority.ALWAYS);
-        HBox heading = new HBox(title, openFolder);
+
+        HBox heading = new HBox(title, pauseButton, openFolder);
         heading.getStyleClass().add("file-actions");
+
+        pauseButton.managedProperty().bind(pauseButton.visibleProperty());
+        pauseButton.setOnAction(event -> togglePause(transferApi));
+
         openFolder.managedProperty().bind(openFolder.visibleProperty());
         openFolder.setOnAction(event -> openSelectedFolder());
 
@@ -234,6 +248,7 @@ final class TransfersPane extends VBox {
                 && transfer.localPath() != null;
         path.setText(saved ? "Сохранено: " + transfer.localPath() : "");
         openFolder.setVisible(saved);
+        updatePauseButton(transfer);
     }
 
     private static Label detail() {
@@ -277,6 +292,116 @@ final class TransfersPane extends VBox {
             case FAILED -> "Ошибка";
             case CANCELLED -> "Отменено";
         };
+    }
+
+    /**
+     * Определяет доступность приостановки или возобновления
+     * выбранной загрузки.
+     */
+    private static boolean canTogglePause(TransferSnapshot transfer) {
+        if (transfer == null) {
+            return false;
+        }
+
+        return switch (transfer.state()) {
+            case QUEUED, DOWNLOADING, WAITING_FOR_PEERS,
+                 SWITCHING_PEER, PAUSED -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Обновляет кнопку управления выбранной загрузкой
+     * в зависимости от её текущего состояния.
+     */
+    private void updatePauseButton(TransferSnapshot transfer) {
+        boolean visible = canTogglePause(transfer);
+
+        pauseButton.setVisible(visible);
+
+        if (!visible) {
+            return;
+        }
+
+        String pending = pendingActions.get(transfer.transferId());
+
+        pauseButton.setDisable(pending != null);
+
+        if (pending != null) {
+            pauseButton.setText(pending);
+            pauseButton.setGraphic(null);
+            return;
+        }
+
+        boolean paused = transfer.state() == TransferState.PAUSED;
+
+        pauseButton.setText(
+                paused ? "Возобновить" : "Приостановить"
+        );
+
+        pauseButton.setGraphic(
+                paused ? resumeIcon : pauseIcon
+        );
+    }
+
+    /**
+     * Приостанавливает или возобновляет выбранную передачу.
+     * Предотвращает повторную отправку запроса для одной загрузки.
+     *
+     * @param transferApi интерфейс управления передачами
+     */
+    private void togglePause(TransferApi transferApi) {
+        TransferSnapshot transfer =
+                table.getSelectionModel().getSelectedItem();
+
+        if (!canTogglePause(transfer)) {
+            return;
+        }
+
+        String id = transfer.transferId();
+
+        boolean resume = transfer.state() == TransferState.PAUSED;
+
+        String pending = resume
+                ? "Возобновление…"
+                : "Приостановка…";
+
+        if (pendingActions.putIfAbsent(id, pending) != null) {
+            return;
+        }
+
+        updatePauseButton(transfer);
+
+        ApiResponses.request(
+                () -> resume
+                        ? transferApi.resume(id)
+                        : transferApi.pause(id),
+
+                (snapshot, error) -> {
+                    pendingActions.remove(id);
+
+                    if (error == null) {
+                        updateTransfer(snapshot);
+                    } else {
+                        String action = resume
+                                ? "возобновить"
+                                : "приостановить";
+
+                        new Alert(
+                                Alert.AlertType.ERROR,
+                                "Не удалось " + action
+                                        + " загрузку «"
+                                        + transfer.fileName()
+                                        + "». "
+                                        + ApiResponses.message(error)
+                        ).show();
+                    }
+
+                    updatePauseButton(
+                            table.getSelectionModel().getSelectedItem()
+                    );
+                }
+        );
     }
 
     private void openSelectedFolder() {

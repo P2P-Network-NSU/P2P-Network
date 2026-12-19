@@ -28,7 +28,7 @@ public class DownloadsView {
 
     private final TransferApi transferApi;
     private final Path downloadDirectory;
-    private final TransfersPane transfers = new TransfersPane();
+    private final TransfersPane transfers;
     private boolean refreshing;
 
     /**
@@ -41,6 +41,7 @@ public class DownloadsView {
     public DownloadsView(TransferApi transferApi, Path downloadDirectory) {
         this.transferApi = transferApi;
         this.downloadDirectory = downloadDirectory;
+        this.transfers = new TransfersPane(transferApi);
 
         Label title = new Label("Загрузки");
         title.getStyleClass().add("screen-title");
