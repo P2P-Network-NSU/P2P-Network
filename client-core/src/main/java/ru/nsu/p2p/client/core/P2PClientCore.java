@@ -668,7 +668,16 @@ public final class P2PClientCore implements
 
     @Override
     public CompletionStage<TransferSnapshot> cancel(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.cancel ещё не реализован");
+        return withDownloads(
+                downloads -> downloads.cancel(transferId)
+        );
+    }
+
+    @Override
+    public CompletionStage<Void> removeFromList(String transferId) {
+        return withDownloads(
+                downloads -> downloads.removeFromList(transferId)
+        );
     }
 
     @Override

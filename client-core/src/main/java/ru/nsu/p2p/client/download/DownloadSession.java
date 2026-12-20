@@ -378,6 +378,34 @@ final class DownloadSession implements AutoCloseable {
     }
 
     /**
+     * Удаляет временные данные остановленной загрузки
+     * и переводит сессию в состояние отмены.
+     */
+    synchronized TransferSnapshot discard() {
+        if (state == TransferState.CANCELLED) {
+            return snapshot();
+        }
+
+        if (currentAttempt != null || pendingPause != null
+                || (state != TransferState.PAUSED
+                && state != TransferState.FAILED)) {
+            throw ClientOperationExceptions.createInvalidStateException(
+                    "Нельзя удалить загрузку в состоянии " + state
+            );
+        }
+
+        assembler.cancel();
+
+        state = TransferState.CANCELLED;
+        activePeer = null;
+        lastError = null;
+        verifiedBytes = 0;
+        revision++;
+
+        return snapshot();
+    }
+
+    /**
      * Определяет необходимость автоматического продолжения
      * загрузки после перезапуска клиента.
      */

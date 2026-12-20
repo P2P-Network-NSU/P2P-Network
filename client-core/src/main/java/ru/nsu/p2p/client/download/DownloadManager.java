@@ -417,11 +417,50 @@ public final class DownloadManager implements DownloadService {
 
     @Override
     public CompletionStage<TransferSnapshot> cancel(String transferId) {
-        return CompletableFuture.failedFuture(
-            new UnsupportedOperationException("cancel ещё не реализован")
-        );
+        return CompletableFuture.completedFuture(transferId)
+                .thenComposeAsync(id -> {
+                    DownloadSession session = requireSession(id);
+
+                    return switch (session.snapshot().state()) {
+                        case PAUSED, FAILED, CANCELLED ->
+                                CompletableFuture.completedFuture(
+                                        session.discard()
+                                );
+
+                        case COMPLETED, VERIFYING ->
+                                CompletableFuture.failedFuture(
+                                        ClientOperationExceptions
+                                                .createInvalidStateException(
+                                                        "Файл уже загружен или проходит проверку"
+                                                )
+                                );
+
+                        default -> session.requestPause()
+                                .thenApplyAsync(
+                                        ignored -> session.discard(),
+                                        fileExecutor
+                                );
+                    };
+                }, fileExecutor);
     }
 
+    @Override
+    public CompletionStage<Void> removeFromList(String transferId) {
+        return CompletableFuture.runAsync(() -> {
+            DownloadSession session = requireSession(transferId);
+            TransferState state = session.snapshot().state();
+
+            if (state != TransferState.COMPLETED
+                    && state != TransferState.CANCELLED) {
+                throw ClientOperationExceptions.createInvalidStateException(
+                        "Сначала отмените загрузку"
+                );
+            }
+
+            session.close();
+            sessions.remove(transferId, session);
+        }, fileExecutor);
+    }
 
     @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {

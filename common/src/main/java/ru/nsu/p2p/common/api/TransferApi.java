@@ -61,6 +61,14 @@ public interface TransferApi {
     CompletionStage<TransferSnapshot> cancel(String transferId);
 
     /**
+     * Убирает завершённую или отменённую передачу
+     * из списка загрузок, сохраняя готовый файл на диске.
+     *
+     * @param transferId идентификатор передачи
+     */
+    CompletionStage<Void> removeFromList(String transferId);
+
+    /**
      * Возвращает текущий снимок состояния конкретной загрузки.
      */
     CompletionStage<TransferSnapshot> get(String transferId);

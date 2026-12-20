@@ -349,4 +349,60 @@ class DownloadManagerRecoveryTest {
 
         assertTrue(requested.isEmpty());
     }
+
+    @Test
+    void cancelledDownloadIsNotRestoredAfterRestart() {
+        manager = newManager(1);
+
+        var transfer = manager.start(request)
+                .toCompletableFuture().join();
+
+        String id = transfer.transferId();
+
+        var cancelled = manager.cancel(id)
+                .toCompletableFuture().join();
+
+        assertEquals(TransferState.CANCELLED, cancelled.state());
+
+        manager.removeFromList(id)
+                .toCompletableFuture().join();
+
+        assertTrue(manager.list().toCompletableFuture().join().isEmpty());
+
+        assertFalse(Files.exists(
+                temp.resolve(manifest.fileId() + ".part")
+        ));
+
+        assertFalse(Files.exists(
+                temp.resolve(manifest.fileId() + ".state")
+        ));
+
+        restart();
+
+        manager.restoreDownloads(downloads, true)
+                .toCompletableFuture().join();
+
+        assertTrue(manager.list().toCompletableFuture().join().isEmpty());
+    }
+
+    @Test
+    void removingCompletedDownloadPreservesFile() throws IOException {
+        manager = newManager(manifest.chunkHashes().size());
+
+        manager.start(request).toCompletableFuture().join();
+
+        var completed = onlyTransfer();
+
+        assertEquals(TransferState.COMPLETED, completed.state());
+
+        Path savedFile = completed.localPath();
+
+        manager.removeFromList(completed.transferId())
+                .toCompletableFuture().join();
+
+        assertTrue(manager.list().toCompletableFuture().join().isEmpty());
+
+        assertTrue(Files.exists(savedFile));
+        assertEquals(-1L, Files.mismatch(source, savedFile));
+    }
 }

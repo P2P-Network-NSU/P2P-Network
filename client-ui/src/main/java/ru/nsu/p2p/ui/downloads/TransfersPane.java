@@ -16,7 +16,8 @@ import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.common.transfer.TransferState;
 import ru.nsu.p2p.ui.api.ApiResponses;
 import ru.nsu.p2p.ui.format.DataSizeFormatters;
-
+import java.util.HashSet;
+import java.util.Set;
 import java.awt.*;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -55,6 +56,15 @@ final class TransfersPane extends VBox {
 
     private final Button pauseButton = new Button();
 
+    private static final String REMOVING = "Удаление…";
+
+    private final Set<String> removedIds = new HashSet<>();
+
+    private final Button removeButton = new Button(
+            "Убрать из списка",
+            createIcon("/icons/delete.svg")
+    );
+
     private final Node pauseIcon = createIcon("/icons/pause.svg");
     private final Node resumeIcon = createIcon("/icons/start-sharing.svg");
 
@@ -70,7 +80,18 @@ final class TransfersPane extends VBox {
 
         HBox.setHgrow(title, Priority.ALWAYS);
 
-        HBox heading = new HBox(title, pauseButton, openFolder);
+        removeButton.managedProperty().bind(
+                removeButton.visibleProperty()
+        );
+
+        removeButton.setOnAction(event -> removeSelected(transferApi));
+
+        HBox heading = new HBox(
+                title,
+                pauseButton,
+                openFolder,
+                removeButton
+        );
         heading.getStyleClass().add("file-actions");
 
         pauseButton.managedProperty().bind(pauseButton.visibleProperty());
@@ -117,6 +138,10 @@ final class TransfersPane extends VBox {
         boolean wasEmpty = rows.isEmpty();
 
         for (TransferSnapshot next : snapshots) {
+            if (removedIds.contains(next.transferId())) {
+                continue;
+            }
+
             Integer index = rowById.get(next.transferId());
             if (index == null) {
                 rowById.put(next.transferId(), rows.size());
@@ -126,7 +151,7 @@ final class TransfersPane extends VBox {
             }
         }
 
-        if (focusId != null) {
+        if (focusId != null && rowById.containsKey(focusId)) {
             int index = sorted.getViewIndex(rowById.get(focusId));
             table.getSelectionModel().clearAndSelect(index);
             table.scrollTo(index);
@@ -248,7 +273,7 @@ final class TransfersPane extends VBox {
                 && transfer.localPath() != null;
         path.setText(saved ? "Сохранено: " + transfer.localPath() : "");
         openFolder.setVisible(saved);
-        updatePauseButton(transfer);
+        updateActionButtons(transfer);
     }
 
     private static Label detail() {
@@ -314,16 +339,38 @@ final class TransfersPane extends VBox {
      * Обновляет кнопку управления выбранной загрузкой
      * в зависимости от её текущего состояния.
      */
-    private void updatePauseButton(TransferSnapshot transfer) {
-        boolean visible = canTogglePause(transfer);
+    private void updateActionButtons(TransferSnapshot transfer) {
+        String pending = transfer == null
+                ? null
+                : pendingActions.get(transfer.transferId());
+
+        boolean removing = REMOVING.equals(pending);
+
+        removeButton.setVisible(transfer != null);
+
+        removeButton.setDisable(
+                transfer == null
+                        || pending != null
+                        || transfer.state() == TransferState.VERIFYING
+        );
+
+        if (transfer != null) {
+            removeButton.setText(
+                    removing
+                            ? REMOVING
+                            : onlyHistory(transfer)
+                            ? "Убрать из списка"
+                            : "Удалить загрузку"
+            );
+        }
+
+        boolean visible = canTogglePause(transfer) && !removing;
 
         pauseButton.setVisible(visible);
 
         if (!visible) {
             return;
         }
-
-        String pending = pendingActions.get(transfer.transferId());
 
         pauseButton.setDisable(pending != null);
 
@@ -342,6 +389,14 @@ final class TransfersPane extends VBox {
         pauseButton.setGraphic(
                 paused ? resumeIcon : pauseIcon
         );
+    }
+
+    /**
+     * Определяет, достаточно ли удалить запись из истории.
+     */
+    private static boolean onlyHistory(TransferSnapshot transfer) {
+        return transfer.state() == TransferState.COMPLETED
+                || transfer.state() == TransferState.CANCELLED;
     }
 
     /**
@@ -370,7 +425,7 @@ final class TransfersPane extends VBox {
             return;
         }
 
-        updatePauseButton(transfer);
+        updateActionButtons(transfer);
 
         ApiResponses.request(
                 () -> resume
@@ -397,11 +452,132 @@ final class TransfersPane extends VBox {
                         ).show();
                     }
 
-                    updatePauseButton(
+                    updateActionButtons(
                             table.getSelectionModel().getSelectedItem()
                     );
                 }
         );
+    }
+
+    /**
+     * Удаляет выбранную передачу из списка загрузок.
+     * Для незавершённой передачи запрашивает подтверждение
+     * удаления сохранённого прогресса.
+     */
+    private void removeSelected(TransferApi api) {
+        TransferSnapshot transfer =
+                table.getSelectionModel().getSelectedItem();
+
+        if (transfer == null
+                || transfer.state() == TransferState.VERIFYING) {
+            return;
+        }
+
+        String id = transfer.transferId();
+
+        if (pendingActions.containsKey(id)) {
+            return;
+        }
+
+        if (!onlyHistory(transfer)) {
+            ButtonType confirm = new ButtonType("Удалить");
+
+            Alert dialog = new Alert(
+                    Alert.AlertType.CONFIRMATION,
+                    "Проверенные части файла будут удалены. "
+                            + "При повторной загрузке придётся начать заново.",
+                    ButtonType.CANCEL,
+                    confirm
+            );
+
+            dialog.initOwner(getScene().getWindow());
+            dialog.setTitle("Удаление загрузки");
+
+            dialog.setHeaderText(
+                    "Удалить загрузку «" + transfer.fileName() + "»?"
+            );
+
+            if (dialog.showAndWait().orElse(ButtonType.CANCEL) != confirm) {
+                return;
+            }
+        }
+
+        Integer index = rowById.get(id);
+
+        if (index == null) {
+            return;
+        }
+
+        TransferSnapshot current = rows.get(index);
+
+        if (current.state() == TransferState.VERIFYING
+                || pendingActions.putIfAbsent(id, REMOVING) != null) {
+            return;
+        }
+
+        updateActionButtons(
+                table.getSelectionModel().getSelectedItem()
+        );
+
+        ApiResponses.request(
+                () -> onlyHistory(current)
+                        ? api.removeFromList(id)
+                        : api.cancel(id)
+                        .thenCompose(done -> api.removeFromList(id)),
+
+                (ignored, error) -> {
+                    pendingActions.remove(id);
+
+                    if (error == null) {
+                        removeRow(id);
+                    } else {
+                        new Alert(
+                                Alert.AlertType.ERROR,
+                                "Не удалось удалить загрузку «"
+                                        + transfer.fileName()
+                                        + "». "
+                                        + ApiResponses.message(error)
+                        ).show();
+                    }
+
+                    showDetails(
+                            table.getSelectionModel().getSelectedItem()
+                    );
+                }
+        );
+    }
+
+    /**
+     * Удаляет строку таблицы и пересчитывает индексы
+     * оставшихся передач.
+     */
+    private void removeRow(String id) {
+        removedIds.add(id);
+
+        Integer index = rowById.remove(id);
+
+        if (index == null) {
+            return;
+        }
+
+        var selection = table.getSelectionModel();
+        var selected = selection.getSelectedItem();
+
+        selection.clearSelection();
+
+        rows.remove(index.intValue());
+
+        for (int i = index; i < rows.size(); i++) {
+            rowById.put(rows.get(i).transferId(), i);
+        }
+
+        if (selected != null && !selected.transferId().equals(id)) {
+            selection.select(
+                    sorted.getViewIndex(
+                            rowById.get(selected.transferId())
+                    )
+            );
+        }
     }
 
     private void openSelectedFolder() {

@@ -252,6 +252,24 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
     }
 
     @Override
+    public CompletionStage<Void> removeFromList(String transferId) {
+        return reply(() -> {
+            TransferState state = requireTransfer(transferId).state();
+
+            if (state != TransferState.COMPLETED
+                    && state != TransferState.CANCELLED) {
+                throw failure(
+                        ErrorCode.INVALID_STATE,
+                        "Сначала отмените загрузку"
+                );
+            }
+
+            transfers.remove(transferId);
+            return null;
+        });
+    }
+
+    @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {
         return reply(() -> requireTransfer(transferId));
     }
