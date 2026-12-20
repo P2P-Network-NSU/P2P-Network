@@ -377,6 +377,23 @@ final class DownloadSession implements AutoCloseable {
         return result.minimalCompletionStage();
     }
 
+    /**
+     * Определяет необходимость автоматического продолжения
+     * загрузки после перезапуска клиента.
+     */
+    synchronized boolean shouldResumeAfterRestart() {
+        if (pendingPause != null) {
+            return false;
+        }
+
+        return switch (state) {
+            case QUEUED, DOWNLOADING,
+                 WAITING_FOR_PEERS, SWITCHING_PEER -> true;
+
+            default -> false;
+        };
+    }
+
     String transferId() {
         return transferId;
     }

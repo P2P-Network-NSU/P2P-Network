@@ -24,6 +24,8 @@ import ru.nsu.p2p.common.model.PeerAddress;
  *                               чанк запрашивается у другого узла.
  * @param peerRefreshIntervalSec Положительный интервал в секундах между
  *                               проверками загрузок, ожидающих появления пиров.
+ * @param autoResumeDownloads автоматически продолжать активные загрузки
+ *                            после перезапуска клиента
  */
 public record ClientSettings(
     PeerAddress trackerAddress,
@@ -34,8 +36,34 @@ public record ClientSettings(
     int connectTimeoutMs,
     int trackerReadTimeOutMs,
     int chunkTimeoutMs,
-    int peerRefreshIntervalSec
+    int peerRefreshIntervalSec,
+    boolean autoResumeDownloads
 ) {
+
+    public ClientSettings(
+            PeerAddress trackerAddress,
+            PeerAddress advertisedPeerAddress,
+            String peerId,
+            Path cacheDirectory,
+            Path sharedDirectory,
+            int connectTimeoutMs,
+            int trackerReadTimeOutMs,
+            int chunkTimeoutMs,
+            int peerRefreshIntervalSec
+    ) {
+        this(
+                trackerAddress,
+                advertisedPeerAddress,
+                peerId,
+                cacheDirectory,
+                sharedDirectory,
+                connectTimeoutMs,
+                trackerReadTimeOutMs,
+                chunkTimeoutMs,
+                peerRefreshIntervalSec,
+                false
+        );
+    }
 
     public ClientSettings {
         Objects.requireNonNull(trackerAddress);

@@ -314,4 +314,39 @@ class DownloadManagerRecoveryTest {
 
         assertCompleted(List.of(1));
     }
+
+    @Test
+    void automaticallyResumesActiveDownloadAfterRestart()
+            throws IOException {
+
+        interruptAndRestart(1);
+
+        manager.restoreDownloads(downloads, true)
+                .toCompletableFuture().join();
+
+        assertCompleted(List.of(1, 2));
+    }
+
+    @Test
+    void keepsManuallyPausedDownloadAfterRestart() {
+        manager = newManager(1);
+
+        var transfer = manager.start(request)
+                .toCompletableFuture().join();
+
+        manager.pause(transfer.transferId())
+                .toCompletableFuture().join();
+
+        restart();
+
+        manager.restoreDownloads(downloads, true)
+                .toCompletableFuture().join();
+
+        assertEquals(
+                TransferState.PAUSED,
+                onlyTransfer().state()
+        );
+
+        assertTrue(requested.isEmpty());
+    }
 }

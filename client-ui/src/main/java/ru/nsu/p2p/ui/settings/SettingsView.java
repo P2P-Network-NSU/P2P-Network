@@ -24,12 +24,26 @@ public class SettingsView {
 
     private final AppearancePane appearance;
 
+    private final DownloadSettingsStore downloadSettings;
+
+    private final CheckBox autoResume = new CheckBox(
+            "Автоматически продолжать загрузки при запуске"
+    );
+
     public SettingsView(
             CatalogSettingsStore store,
-            AppearancePane appearance
+            AppearancePane appearance,
+            DownloadSettingsStore downloadSettings
     ) {
         this.store = store;
         this.appearance = appearance;
+        this.downloadSettings = downloadSettings;
+
+        Label downloadsTitle = new Label("Загрузки");
+        downloadsTitle.getStyleClass().add("settings-section-title");
+
+        autoResume.setSelected(downloadSettings.autoResume());
+        autoResume.setOnAction(event -> status.setText(""));
 
         Label title = new Label("Настройки");
         title.getStyleClass().add("screen-title");
@@ -56,6 +70,7 @@ public class SettingsView {
 
         resetButton.setOnAction(event -> {
             fillSettings(CatalogSettings.DEFAULTS);
+            autoResume.setSelected(false);
             appearance.reset();
             saveSettings();
         });
@@ -75,6 +90,11 @@ public class SettingsView {
 
                 catalogTitle,
                 grid,
+
+                new Separator(),
+
+                downloadsTitle,
+                autoResume,
 
                 new Separator(),
 
@@ -109,6 +129,7 @@ public class SettingsView {
 
             store.save(settings);
             appearance.save();
+            downloadSettings.save(autoResume.isSelected());
 
             status.setText("Настройки сохранены");
         } catch (IOException | IllegalArgumentException e) {

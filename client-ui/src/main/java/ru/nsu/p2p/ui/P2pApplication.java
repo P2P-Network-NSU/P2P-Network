@@ -50,7 +50,7 @@ import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Tooltip;
-
+import ru.nsu.p2p.ui.settings.DownloadSettingsStore;
 import java.net.UnknownHostException;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -90,6 +90,8 @@ public final class P2pApplication extends Application {
     private static PeerAddress trackerAddress;
     private static Supplier<CompletionStage<PeerAddress>> resolvePeer;
     private static boolean demoMode;
+
+    private DownloadSettingsStore downloadSettings;
 
     /**
      * Запускает графический интерфейс клиентского приложения.
@@ -254,9 +256,14 @@ public final class P2pApplication extends Application {
                 directories.settings()
         );
 
+        downloadSettings = new DownloadSettingsStore(
+                directories.settings()
+        );
+
         Parent settingsView = new SettingsView(
                 settingsStore,
-                appearancePane
+                appearancePane,
+                downloadSettings
         ).getView();
 
         // Левое меню с кнопками
@@ -430,7 +437,8 @@ public final class P2pApplication extends Application {
                 5_000,
                 5_000,
                 5_000,
-                10
+                10,
+                !demoMode && downloadSettings.autoResume()
         );
 
         return apis.lifecycle().start(settings)

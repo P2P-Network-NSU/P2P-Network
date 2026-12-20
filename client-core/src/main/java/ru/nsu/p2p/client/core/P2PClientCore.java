@@ -223,7 +223,10 @@ public final class P2PClientCore implements
 
                 run.started.thenRun(() -> {
                     Path downloads = settings.cacheDirectory().resolveSibling("downloads");
-                    downloadManager.restorePausedDownloads(downloads).exceptionally(error -> {
+                    downloadManager.restoreDownloads(
+                            downloads,
+                            settings.autoResumeDownloads()
+                    ).exceptionally(error -> {
                         System.getLogger(P2PClientCore.class.getName()).log(
                                 System.Logger.Level.WARNING, "Ошибка чтения сохранённых загрузок", error);
                         return null;

@@ -132,42 +132,115 @@ public final class DownloadManager implements DownloadService {
             }, fileExecutor);
     }
 
-    /** Регистрирует незавершённые загрузки без запуска передачи данных. */
+    /**
+     * Восстанавливает все незавершённые загрузки на паузе.
+     */
     public CompletionStage<Void> restorePausedDownloads(Path directory) {
+        return restoreDownloads(directory, false);
+    }
+
+    /**
+     * Восстанавливает сохранённые загрузки с учётом
+     * пользовательских настроек.
+     */
+    public CompletionStage<Void> restoreDownloads(
+            Path directory,
+            boolean autoResume
+    ) {
         return CompletableFuture.supplyAsync(() -> {
             try {
-                return assemblerFactory.savedFileIds();
+                var ids = assemblerFactory.savedFileIds();
+                var active = takeActiveIds();
+
+                return ids.stream()
+                        .map(id -> restoreOne(
+                                id,
+                                directory,
+                                autoResume && active.contains(id)
+                        ).toCompletableFuture())
+                        .toArray(CompletableFuture<?>[]::new);
+
             } catch (IOException e) {
                 throw new CompletionException(e);
             }
-        }, fileExecutor).thenCompose(ids -> {
-            var tasks = ids.stream()
-                    .map(id -> restorePaused(id, directory).toCompletableFuture())
-                    .toArray(CompletableFuture<?>[]::new);
-            return CompletableFuture.allOf(tasks);
-        });
+        }, fileExecutor).thenCompose(CompletableFuture::allOf);
     }
 
-    private CompletionStage<Void> restorePaused(String id, Path directory) {
+    /**
+     * Загружает список ранее активных передач.
+     */
+    private Set<String> takeActiveIds() {
+        try {
+            return assemblerFactory.takeActiveFileIds();
+        } catch (IOException e) {
+            System.getLogger(DownloadManager.class.getName()).log(
+                    System.Logger.Level.WARNING,
+                    "Не удалось прочитать список активных загрузок",
+                    e
+            );
+
+            return Set.of();
+        }
+    }
+
+    /**
+     * Восстанавливает отдельную загрузку и при необходимости
+     * запускает получение недостающих чанков.
+     */
+    private CompletionStage<Void> restoreOne(
+            String id,
+            Path directory,
+            boolean resume
+    ) {
         return requestManifest(id).thenAcceptAsync(manifest -> {
-            if (isStopping() || sessions.values().stream().anyMatch(s -> s.fileId().equals(id))) {
+            if (isStopping() || sessions.values().stream()
+                    .anyMatch(s -> s.fileId().equals(id))) {
                 return;
             }
+
             DownloadSession session = prepareSession(
-                    id, manifest, directory, assemblerFactory::resume
+                    id,
+                    manifest,
+                    directory,
+                    assemblerFactory::resume
             );
+
+            DownloadAttempt attempt = resume
+                    ? createAttempt(session)
+                    : null;
+
             try {
-                session.pause();
-                register(session);
+                if (attempt == null) {
+                    session.pause();
+                } else {
+                    session.attachAttempt(attempt);
+                }
+
+                synchronized (preparationLock) {
+                    if (stopping) {
+                        throw startCanceled();
+                    }
+
+                    register(session);
+                }
             } catch (RuntimeException e) {
                 session.close();
                 throw e;
             }
+
+            if (attempt != null) {
+                executeAttempt(session, attempt);
+            }
+
         }, fileExecutor).exceptionally(error -> {
             if (!isStopping()) {
                 System.getLogger(DownloadManager.class.getName()).log(
-                        System.Logger.Level.WARNING, "Не удалось восстановить " + id, error);
+                        System.Logger.Level.WARNING,
+                        "Не удалось восстановить " + id,
+                        error
+                );
             }
+
             return null;
         });
     }
@@ -270,6 +343,10 @@ public final class DownloadManager implements DownloadService {
         List<CompletableFuture<FileManifest>> pending;
 
         synchronized (preparationLock) {
+            if (stopping) {
+                return;
+            }
+
             stopping = true;
             pending = List.copyOf(pendingManifests);
             pendingManifests.clear();
@@ -277,6 +354,26 @@ public final class DownloadManager implements DownloadService {
 
         for (var manifest : pending) {
             manifest.completeExceptionally(startCanceled());
+        }
+
+        if (!sessions.isEmpty()) {
+            Set<String> active = new HashSet<>();
+
+            for (DownloadSession session : sessions.values()) {
+                if (session.shouldResumeAfterRestart()) {
+                    active.add(session.fileId());
+                }
+            }
+
+            try {
+                assemblerFactory.saveActiveFileIds(active);
+            } catch (IOException e) {
+                System.getLogger(DownloadManager.class.getName()).log(
+                        System.Logger.Level.WARNING,
+                        "Не удалось сохранить список активных загрузок",
+                        e
+                );
+            }
         }
     }
 

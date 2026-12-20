@@ -10,8 +10,12 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.List;
 import ru.nsu.p2p.common.utils.HashUtils;
+import java.util.Set;
+import java.nio.file.StandardCopyOption;
 
 public final class FileAssemblerFactory implements ChunkAssemblerFactory {
+
+    private static final String ACTIVE_DOWNLOADS = "active-downloads.txt";
 
     private final Path tempDirectory;
 
@@ -51,5 +55,46 @@ public final class FileAssemblerFactory implements ChunkAssemblerFactory {
     public ChunkAssembler resume(FileManifest manifest, Path destination) {
         return new FileAssembler(manifest, tempDirectory, destination,
                 FileAssembler.Mode.RECOVER);
+    }
+
+    @Override
+    public Set<String> takeActiveFileIds() throws IOException {
+        Path file = tempDirectory.resolve(ACTIVE_DOWNLOADS);
+
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+            return Set.of();
+        }
+
+        Set<String> ids = Set.copyOf(Files.readAllLines(file));
+
+        Files.delete(file);
+
+        return ids;
+    }
+
+    @Override
+    public void saveActiveFileIds(Set<String> ids) throws IOException {
+        Path file = tempDirectory.resolve(ACTIVE_DOWNLOADS);
+
+        if (ids.isEmpty()) {
+            Files.deleteIfExists(file);
+            return;
+        }
+
+        Path next = Files.createTempFile(
+                tempDirectory, "active-", ".tmp"
+        );
+
+        try {
+            Files.write(next, ids);
+
+            Files.move(
+                    next,
+                    file,
+                    StandardCopyOption.REPLACE_EXISTING
+            );
+        } finally {
+            Files.deleteIfExists(next);
+        }
     }
 }
