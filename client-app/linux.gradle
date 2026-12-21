@@ -203,12 +203,18 @@ Terminal=false
 
         Files.deleteIfExists(result.toPath())
 
-        commandLine(
-                appImageTool.absolutePath,
-                '--appimage-extract-and-run',
-                image.toString(),
-                result.absolutePath
+        def runtime = new File(
+                System.getProperty('user.home'),
+                '.local/share/appimage/runtime-x86_64'
         )
+
+        commandLine(appImageTool.absolutePath, '--appimage-extract-and-run')
+
+        if (runtime.isFile()) {
+            args '--runtime-file', runtime.absolutePath
+        }
+
+        args image.toString(), result.absolutePath
     }
 
     doLast {
