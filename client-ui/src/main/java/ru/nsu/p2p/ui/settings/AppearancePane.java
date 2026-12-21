@@ -90,10 +90,18 @@ public final class AppearancePane extends VBox {
                 intensity.valueProperty().divide(100.0)
         );
 
+        Label intensityValue = new Label();
+
+        intensityValue.textProperty().bind(
+                intensity.valueProperty().asString("%.0f%%")
+        );
+
         HBox intensityRow = new HBox(
                 new Label("Интенсивность фона"),
-                intensity
+                intensity,
+                intensityValue
         );
+
         intensityRow.getStyleClass().add("settings-row");
 
         tableTransparency.setShowTickMarks(true);

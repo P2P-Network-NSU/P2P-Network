@@ -70,8 +70,15 @@ final class TransfersPane extends VBox {
 
     private final Map<String, String> pendingActions = new HashMap<>();
 
-    TransfersPane(TransferApi transferApi) {
+    private final Path downloadDirectory;
+
+    TransfersPane(TransferApi transferApi, Path downloadDirectory) {
         super(12);
+
+        this.downloadDirectory = downloadDirectory
+                .toAbsolutePath()
+                .normalize();
+
         configureTable();
         refreshError.getStyleClass().add("transfer-error");
         failure.getStyleClass().add("transfer-error");
@@ -272,7 +279,14 @@ final class TransfersPane extends VBox {
         boolean saved = transfer != null && transfer.state() == TransferState.COMPLETED
                 && transfer.localPath() != null;
         path.setText(saved ? "Сохранено: " + transfer.localPath() : "");
-        openFolder.setVisible(saved);
+        openFolder.setVisible(
+                saved && !downloadDirectory.equals(
+                        transfer.localPath()
+                                .toAbsolutePath()
+                                .normalize()
+                                .getParent()
+                )
+        );
         updateActionButtons(transfer);
     }
 
@@ -581,31 +595,67 @@ final class TransfersPane extends VBox {
     }
 
     private void openSelectedFolder() {
-        TransferSnapshot transfer = table.getSelectionModel().getSelectedItem();
-        if (transfer == null || transfer.state() != TransferState.COMPLETED
+        TransferSnapshot transfer =
+                table.getSelectionModel().getSelectedItem();
+
+        if (transfer == null
+                || transfer.state() != TransferState.COMPLETED
                 || transfer.localPath() == null) {
             return;
         }
 
-        Path folder = transfer.localPath().toAbsolutePath().normalize().getParent();
-        openFolder.setDisable(true);
-        ApiResponses.request(() -> CompletableFuture.runAsync(() -> {
-            try {
-                if (folder == null || !Files.isDirectory(folder)) {
-                    throw new IOException("Папка загрузки недоступна.");
+        Path folder = transfer.localPath()
+                .toAbsolutePath()
+                .normalize()
+                .getParent();
+
+        openDirectory(folder, openFolder);
+    }
+
+    /**
+     * Открывает указанную директорию в файловом менеджере ОС.
+     * На время выполнения операции блокирует вызвавшую её кнопку.
+     *
+     * @param folder открываемая директория
+     * @param button кнопка открытия директории
+     */
+    static void openDirectory(Path folder, Button button) {
+        button.setDisable(true);
+
+        ApiResponses.request(
+                () -> CompletableFuture.runAsync(() -> {
+                    try {
+                        if (folder == null || !Files.isDirectory(folder)) {
+                            throw new IOException(
+                                    "Папка загрузки недоступна."
+                            );
+                        }
+
+                        if (!Desktop.isDesktopSupported()
+                                || !Desktop.getDesktop()
+                                .isSupported(Desktop.Action.OPEN)) {
+                            throw new IOException(
+                                    "Открытие папки не поддерживается системой."
+                            );
+                        }
+
+                        Desktop.getDesktop().open(folder.toFile());
+
+                    } catch (IOException e) {
+                        throw new CompletionException(e);
+                    }
+                }),
+                (ignored, error) -> {
+                    button.setDisable(false);
+
+                    if (error != null) {
+                        new Alert(
+                                Alert.AlertType.ERROR,
+                                "Не удалось открыть папку. "
+                                        + ApiResponses.message(error)
+                        ).show();
+                    }
                 }
-                if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-                    throw new IOException("Открытие папки не поддерживается системой.");
-                }
-                Desktop.getDesktop().open(folder.toFile());
-            } catch (IOException e) {
-                throw new CompletionException(e);
-            }
-        }), (ignored, error) -> {
-            openFolder.setDisable(false);
-            if (error != null) {
-                new Alert(Alert.AlertType.ERROR, "Не удалось открыть папку. " + ApiResponses.message(error)).show();
-            }
-        });
+        );
     }
 }

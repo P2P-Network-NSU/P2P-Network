@@ -6,13 +6,13 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import ru.nsu.p2p.common.api.TransferApi;
 import ru.nsu.p2p.common.transfer.DownloadRequest;
 import ru.nsu.p2p.common.transfer.TransferSnapshot;
 import ru.nsu.p2p.ui.api.ApiResponses;
-
+import javafx.scene.control.Tooltip;
+import javafx.scene.control.OverrunStyle;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -41,23 +41,55 @@ public class DownloadsView {
     public DownloadsView(TransferApi transferApi, Path downloadDirectory) {
         this.transferApi = transferApi;
         this.downloadDirectory = downloadDirectory;
-        this.transfers = new TransfersPane(transferApi);
+        this.transfers = new TransfersPane(
+                transferApi,
+                downloadDirectory
+        );
 
         Label title = new Label("Загрузки");
         title.getStyleClass().add("screen-title");
 
-        Button refresh = new Button("Обновить", createIcon("/icons/refresh.svg"));
-        refresh.setOnAction(event -> refreshTransfers());
+        Label folder = new Label("Папка: " + downloadDirectory);
+        folder.getStyleClass().add("folder-path");
+        folder.setMinWidth(0);
+        folder.setTextOverrun(OverrunStyle.CENTER_ELLIPSIS);
+        folder.setTooltip(new Tooltip(folder.getText()));
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Button openFolderButton = new Button(
+                "Открыть папку",
+                createIcon("/icons/folder.svg")
+        );
 
-        HBox header = new HBox(title, spacer, refresh);
-        header.getStyleClass().add("file-actions");
+        openFolderButton.setOnAction(event ->
+                TransfersPane.openDirectory(
+                        downloadDirectory,
+                        openFolderButton
+                )
+        );
+
+        Button refreshButton = new Button(
+                "Обновить",
+                createIcon("/icons/refresh.svg")
+        );
+
+        refreshButton.setOnAction(event -> refreshTransfers());
+
+        HBox fileActions = new HBox(
+                openFolderButton,
+                refreshButton
+        );
+
+        fileActions.getStyleClass().add("file-actions");
 
         VBox.setVgrow(transfers, Priority.ALWAYS);
 
-        VBox view = new VBox(header, transfers);
+        VBox view = new VBox(
+                title,
+                folder,
+                fileActions,
+                transfers
+        );
+
         view.getStyleClass().add("downloads-view");
 
         ScrollPane scroll = new ScrollPane(view);

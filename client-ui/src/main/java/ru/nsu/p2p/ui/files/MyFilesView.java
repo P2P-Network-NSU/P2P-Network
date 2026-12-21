@@ -3,14 +3,7 @@ package ru.nsu.p2p.ui.files;
 import javafx.beans.property.*;
 import javafx.concurrent.Task;
 import javafx.geometry.Pos;
-import javafx.scene.control.Alert;
-import javafx.scene.control.Button;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.Label;
-import javafx.scene.control.Separator;
-import javafx.scene.control.TableCell;
-import javafx.scene.control.TableColumn;
-import javafx.scene.control.TableView;
+import javafx.scene.control.*;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -418,12 +411,34 @@ public class MyFilesView {
                 selectedFileActions.visibleProperty()
         );
 
-        statusBar.getChildren().setAll(
+        statusLabel.setMinWidth(0);
+        statusLabel.setMaxWidth(Double.MAX_VALUE);
+
+        Tooltip fileNameTooltip = new Tooltip();
+
+        fileNameTooltip.textProperty().bind(
+                statusLabel.textProperty()
+        );
+
+        statusLabel.setTooltip(fileNameTooltip);
+
+        HBox.setHgrow(statusLabel, Priority.ALWAYS);
+
+        selectedFileActions.setMinWidth(Region.USE_PREF_SIZE);
+
+        HBox heading = new HBox(
+                10,
                 statusLabel,
+                selectedFileActions
+        );
+
+        heading.setAlignment(Pos.CENTER_LEFT);
+
+        statusBar.getChildren().setAll(
+                heading,
                 fileSizeLabel,
                 shareStateLabel,
                 activeUploadsLabel,
-                selectedFileActions,
                 shareMessageLabel
         );
         statusBar.setMinHeight(Region.USE_PREF_SIZE);
