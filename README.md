@@ -1,7 +1,28 @@
 # P2P Network
 
+[![Release](https://img.shields.io/badge/release-v0.1.0--alpha.1-2563eb)](https://github.com/P2P-Network-NSU/P2P-Network/releases)
+![Java](https://img.shields.io/badge/Java-26-orange)
+![JavaFX](https://img.shields.io/badge/JavaFX-27-007396)
+![Gradle](https://img.shields.io/badge/Gradle-9.8.0-02303A?logo=gradle)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-64748b)
+[![Gradle tests](https://github.com/P2P-Network-NSU/P2P-Network/actions/workflows/gradle-tests.yml/badge.svg?branch=main)](https://github.com/P2P-Network-NSU/P2P-Network/actions/workflows/gradle-tests.yml)
+
 Учебный групповой проект студентов второго курса факультета информационных
 технологий Новосибирского государственного университета.
+
+## Скачать
+
+| Компонент | Windows | Linux x86_64 |
+|---|---|---|
+| Клиент | [Скачать ZIP](https://github.com/P2P-Network-NSU/P2P-Network/releases/download/v0.1.0-alpha.1/P2PNetwork-Windows.zip) | [Скачать AppImage](https://github.com/P2P-Network-NSU/P2P-Network/releases/download/v0.1.0-alpha.1/P2PNetwork-x86_64.AppImage) |
+| Трекер | [Скачать ZIP](https://github.com/P2P-Network-NSU/P2P-Network/releases/download/v0.1.0-alpha.1/P2PTracker-Windows.zip) | [Скачать AppImage](https://github.com/P2P-Network-NSU/P2P-Network/releases/download/v0.1.0-alpha.1/P2PTracker-x86_64.AppImage) |
+
+[Все версии](https://github.com/P2P-Network-NSU/P2P-Network/releases) ·
+[Быстрый запуск](#быстрый-запуск) ·
+[Документация](https://github.com/P2P-Network-NSU/P2P-Network/wiki)
+
+> Готовые сборки включают среду выполнения Java и необходимые библиотеки.
+> Дополнительная установка Java и Gradle не требуется.
 
 ## О проекте
 
@@ -23,6 +44,8 @@ P2P Network — настольное приложение для обмена ф
 
 Взаимодействие между участниками сети осуществляется по протоколу HTTP/3
 на основе QUIC.
+
+![Интерфейс P2P Network](docs/images/catalog.png)
 
 ## Основные возможности
 
@@ -137,21 +160,24 @@ P2P Network — настольное приложение для обмена ф
 - [Обзор и сравнение сетевых протоколов](https://github.com/P2P-Network-NSU/P2P-Network/wiki/Protocol-Overview-and-Comparison)
 - [Пользовательский интерфейс приложения](https://github.com/P2P-Network-NSU/P2P-Network/wiki/UI-Design)
 
-## Подготовка к запуску
+## Быстрый запуск
 
-Для запуска проекта необходим **JDK 26**. Gradle отдельно устанавливать
-не требуется, в проекте используется Gradle Wrapper.
+Для обмена файлами необходим один трекер и минимум два клиента.
 
-Проверить установленную версию Java можно командой:
+1. Скачайте необходимые сборки в разделе [«Скачать»](#скачать).
+2. Выполните [настройку локальной сети](#настройка-локальной-сети).
+3. Запустите трекер на одном из компьютеров.
+4. Запустите клиенты на устройствах участников сети.
 
-```bash
-java -version
-```
+**Windows** — распакуйте ZIP-архивы и запустите соответствующие
+EXE-файлы. Сохраните структуру распакованных директорий.
 
-Все команды запуска выполняются из корневой директории проекта.
+**Linux** — предоставьте AppImage-файлам разрешение на выполнение
+с помощью `chmod +x` и запустите их.
 
-В Windows при использовании PowerShell необходимо заменить `./gradlew`
-на `.\gradlew.bat`. В Git Bash команды можно выполнять без изменений.
+> [!NOTE]
+> Для ознакомления с интерфейсом без подключения к трекеру
+> предусмотрен [демонстрационный режим](#деморежим).
 
 ## Настройка локальной сети
 
@@ -415,7 +441,33 @@ sudo ufw allow proto udp from 10.19.138.0/24 to any port 6881
 При использовании другого брандмауэра необходимо создать аналогичные
 правила для входящих UDP-соединений.
 
-## Запуск приложения
+## Сборка дистрибутивов
+
+Для самостоятельной сборки необходим JDK 26.
+В проекте используется Gradle Wrapper.
+
+| Компонент | Платформа | Команда |
+|---|---|---|
+| Клиент | Windows | `./gradlew :client-app:packageWindowsZip` |
+| Клиент | Linux | `./gradlew :client-app:packageLinuxAppImage` |
+| Трекер | Windows | `./gradlew :tracker-server:packageWindowsZip` |
+| Трекер | Linux | `./gradlew :tracker-server:packageLinuxAppImage` |
+
+Сборка выполняется на соответствующей операционной системе.
+Для создания AppImage дополнительно необходим
+[appimagetool](https://github.com/AppImage/appimagetool),
+установленный в `~/.local/bin/appimagetool`.
+
+Готовые дистрибутивы сохраняются в директории `build/distributions`
+соответствующего модуля.
+
+## Запуск из исходного кода
+
+Для запуска из исходного кода необходим JDK 26.
+Все команды выполняются из корневой директории проекта.
+
+В Windows при использовании PowerShell замените `./gradlew`
+на `.\gradlew.bat`.
 
 Запускайте трекер и каждый экземпляр клиента в отдельном терминале из корня проекта.
 Для проверки на одном компьютере используйте команды из раздела
