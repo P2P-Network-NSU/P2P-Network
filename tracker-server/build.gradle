@@ -31,3 +31,5 @@ test {
 application {
     mainClass = 'ru.nsu.p2p.tracker.TrackerMain'
 }
+
+apply from: 'tracker-packaging/tracker.gradle'

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=P2P Tracker
+Comment=Local tracker for P2P Network
+Comment[ru]=Трекер P2P Network для локальной сети
+Exec=P2PTracker
+Icon=p2p-tracker
+Terminal=true
+Categories=Network;FileTransfer;
