@@ -12,6 +12,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import ru.nsu.p2p.client.tracker.TrackerGateway;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import ru.nsu.p2p.common.client.ClientSettings;
 
 /**
  * Класс-демон, регулярно посылающий хартбиты на сервер.
@@ -25,6 +29,7 @@ public final class HeartbeatManager {
     private final ScheduledExecutorService scheduler;
     private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean stopped = new AtomicBoolean(false);
+    private boolean registerAgain;
 
     /**
      * Создает менеджер-демон, посылающий хартбиты.
@@ -88,17 +93,21 @@ public final class HeartbeatManager {
      *
      * @param interval интервал отсылки хартбитов.
      */
-    public void start(Duration interval) {
+    public void start(
+            Duration interval,
+            ClientSettings settings,
+            Consumer<Throwable> onResult
+    ) {
         validateInterval(interval);
 
         if (started.compareAndSet(false, true) && !stopped.get()) {
             try {
                 long periodMs = interval.toMillis();
-                scheduler.scheduleAtFixedRate(
-                    this::sendHeartbeat,
-                    INITIAL_DELAY,
-                    periodMs,
-                    TimeUnit.MILLISECONDS
+                scheduler.scheduleWithFixedDelay(
+                        () -> sendHeartbeat(settings, onResult),
+                        INITIAL_DELAY,
+                        periodMs,
+                        TimeUnit.MILLISECONDS
                 );
             } catch (RejectedExecutionException e) {
                 throw createInvalidStateException("добавление задачи в мертвый "
@@ -115,16 +124,50 @@ public final class HeartbeatManager {
         }
     }
 
-    private void sendHeartbeat() {
+    /**
+     * Проверяет доступность трекера и при необходимости
+     * повторно регистрирует клиента.
+     */
+    private void sendHeartbeat(
+            ClientSettings settings,
+            Consumer<Throwable> onResult
+    ) {
+        if (stopped.get()) {
+            return;
+        }
+
+        int timeout = settings.trackerReadTimeOutMs();
+        Throwable error = null;
+
         try {
-            Collection<String> fileIds = activeFilesSupplier.get();
-            gateway.heartbeat(peerId, fileIds)
-                .exceptionally(ex -> {
-                    System.err.println("Ошибка отправки heartbeat: " + ex.getMessage());
-                    return null;
-                });
-        } catch (Exception e) {
-            System.err.println("Сбой при формировании heartbeat: " + e.getMessage());
+            if (registerAgain) {
+                gateway.register(
+                        peerId,
+                        settings.advertisedPeerAddress()
+                ).toCompletableFuture().get(timeout, TimeUnit.MILLISECONDS);
+            }
+
+            if (stopped.get()) {
+                return;
+            }
+
+            gateway.heartbeat(peerId, activeFilesSupplier.get())
+                    .toCompletableFuture()
+                    .get(timeout, TimeUnit.MILLISECONDS);
+
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        } catch (ExecutionException e) {
+            error = e.getCause();
+        } catch (TimeoutException | RuntimeException e) {
+            error = e;
+        }
+
+        registerAgain = error != null;
+
+        if (!stopped.get()) {
+            onResult.accept(error);
         }
     }
 

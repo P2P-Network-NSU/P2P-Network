@@ -17,6 +17,7 @@ import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
 import java.util.BitSet;
 import ru.nsu.p2p.common.utils.HashUtils;
 
@@ -81,8 +82,28 @@ final class AssemblyFiles implements AutoCloseable {
         return empty;
     }
 
+    BitSet openDownload(boolean existingOnly) throws IOException {
+        if (!existingOnly && Files.notExists(state, LinkOption.NOFOLLOW_LINKS)) {
+            return create();
+        }
+        if (!Files.isRegularFile(state, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(part, LinkOption.NOFOLLOW_LINKS)) {
+            throw createInvalidStateException("Нет корректной пары .part и .state");
+        }
+        BitSet saved = checkpoint.load();
+        if (saved.cardinality() == layout.count()) {
+            throw createInvalidStateException(
+                    "Все чанки получены. Проверьте готовый файл в downloads"
+            );
+        }
+        return restore(saved);
+    }
+
     BitSet restore() throws IOException {
-        BitSet bits = checkpoint.load();
+        return restore(checkpoint.load());
+    }
+
+    private BitSet restore(BitSet bits) throws IOException {
         long fileSize = Files.size(part);
         if (fileSize > layout.size) {
             throw new IOException("Временный файл слишком велик");

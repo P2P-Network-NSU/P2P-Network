@@ -14,6 +14,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.nio.file.Path;
@@ -38,6 +39,10 @@ import ru.nsu.p2p.common.protocol.ProtocolRules;
 import ru.nsu.p2p.common.transfer.TransferState;
 
 class SequentialDownloaderTest {
+
+    private DownloadAttempt newAttempt() {
+        return new DownloadAttempt(ignored -> {});
+    }
 
     @Test
     void downloadsChunksInOrderAndReturnsFinishedFile() {
@@ -67,7 +72,7 @@ class SequentialDownloaderTest {
         });
         when(assembler.finish()).thenReturn(savedFile);
 
-        assertEquals(savedFile, downloader.download(session, List.of(peer), fileId));
+        assertEquals(savedFile, downloader.download(session, List.of(peer), fileId, newAttempt()));
 
         var order = inOrder(peerTransfer, assembler);
         order.verify(peerTransfer).requestChunk(peer, fileId, 0);
@@ -110,7 +115,7 @@ class SequentialDownloaderTest {
         });
         when(assembler.finish()).thenReturn(savedFile);
 
-        assertEquals(savedFile, downloader.download(session, List.of(a, b), fileId));
+        assertEquals(savedFile, downloader.download(session, List.of(a, b), fileId, newAttempt()));
 
         var order = inOrder(transfer, assembler);
         order.verify(transfer).requestChunk(a, fileId, 0);
@@ -150,7 +155,7 @@ class SequentialDownloaderTest {
             .thenReturn(CompletableFuture.failedFuture(disconnect));
 
         var failure = assertThrows(ClientOperationException.class,
-            () -> downloader.download(session, List.of(peer), manifest.fileId()));
+            () -> downloader.download(session, List.of(peer), manifest.fileId(), newAttempt()));
 
         assertEquals(ErrorCode.SOURCE_UNAVAILABLE, failure.getError().code());
         assertSame(disconnect, failure.getCause());
@@ -191,7 +196,7 @@ class SequentialDownloaderTest {
 
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var task = workers.submit(
-                () -> downloader.download(session, List.of(first, second), manifest.fileId())
+                () -> downloader.download(session, List.of(first, second), manifest.fileId(), newAttempt())
             );
 
             try {
@@ -219,5 +224,57 @@ class SequentialDownloaderTest {
                 pendingResponse.cancel(true);
             }
         }
+    }
+
+    @Test
+    void stoppedAttemptDoesNotRequestChunk() {
+        var transfer = mock(PeerTransfer.class);
+        var assembler = mock(ChunkAssembler.class);
+        var downloader = new SequentialDownloader(transfer);
+
+        var manifest = new FileManifest(
+            "file-1",
+            "book.bin",
+            3,
+            ProtocolRules.CHUNK_SIZE_BYTES,
+            List.of("chunk-hash"),
+            "application/octet-stream"
+        );
+
+        var session = new DownloadSession(
+            "transfer-1",
+            manifest,
+            assembler
+        );
+
+        var peer = new PeerInfo(
+            "peer-a",
+            new PeerAddress("127.0.0.1", 6881),
+            Instant.EPOCH
+        );
+
+        var attempt = newAttempt();
+        attempt.requestStop();
+
+        var failure = assertThrows(
+            ClientOperationException.class,
+            () -> downloader.download(
+                session,
+                List.of(peer),
+                manifest.fileId(),
+                attempt
+            )
+        );
+
+        assertEquals(ErrorCode.CANCELED, failure.getError().code());
+        assertEquals(0, session.nextChunkIndex());
+        assertEquals(0L, session.verifiedBytes());
+
+        verifyNoInteractions(transfer);
+        verify(assembler, never()).acceptChunk(
+            anyInt(),
+            any(byte[].class)
+        );
+        verify(assembler, never()).finish();
     }
 }

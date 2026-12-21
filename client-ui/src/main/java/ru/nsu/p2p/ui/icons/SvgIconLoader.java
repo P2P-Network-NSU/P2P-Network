@@ -97,7 +97,6 @@ public final class SvgIconLoader {
         Element path = (Element) paths.item(0);
         SVGPath shape = new SVGPath();
         shape.setContent(path.getAttribute("d"));
-        shape.setFill(Color.BLACK);
         shape.setFillRule(FillRule.EVEN_ODD);
         return shape;
     }

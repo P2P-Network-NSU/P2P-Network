@@ -17,13 +17,15 @@ import ru.nsu.p2p.common.model.PeerAddress;
  *                               Должен сохраняться между перезапусками приложения.
  * @param cacheDirectory         Абсолютный путь к папке на диске, куда будут сохраняться скачиваемые чанки и файлы.
  * @param sharedDirectory        Абсолютный путь к каталогу файлов, доступных для раздачи
- * @param connectTimeoutMs       Тайм-аут (в миллисекундах) на установку TCP-соединения с Трекером или другим пиром.
+ * @param connectTimeoutMs       Тайм-аут в миллисекундах на установление сетевого соединения.
  * @param trackerReadTimeOutMs   Тайм-аут (в миллисекундах) на чтение ответа с сервера.
  * @param chunkTimeoutMs         Тайм-аут (в миллисекундах) на ожидание ответа (ChunkPayloadMessage) от пира
  *                               после отправки запроса (ChunkRequestMessage). Если пир не ответил,
  *                               чанк запрашивается у другого узла.
- * @param peerRefreshIntervalSec Интервал (в секундах), с которым клиент отправляет Heartbeat-сообщения на Трекер,
- *                               чтобы подтвердить, что он жив и продолжает раздавать файлы.
+ * @param peerRefreshIntervalSec Положительный интервал в секундах между
+ *                               проверками загрузок, ожидающих появления пиров.
+ * @param autoResumeDownloads автоматически продолжать активные загрузки
+ *                            после перезапуска клиента
  */
 public record ClientSettings(
     PeerAddress trackerAddress,
@@ -34,8 +36,34 @@ public record ClientSettings(
     int connectTimeoutMs,
     int trackerReadTimeOutMs,
     int chunkTimeoutMs,
-    int peerRefreshIntervalSec
+    int peerRefreshIntervalSec,
+    boolean autoResumeDownloads
 ) {
+
+    public ClientSettings(
+            PeerAddress trackerAddress,
+            PeerAddress advertisedPeerAddress,
+            String peerId,
+            Path cacheDirectory,
+            Path sharedDirectory,
+            int connectTimeoutMs,
+            int trackerReadTimeOutMs,
+            int chunkTimeoutMs,
+            int peerRefreshIntervalSec
+    ) {
+        this(
+                trackerAddress,
+                advertisedPeerAddress,
+                peerId,
+                cacheDirectory,
+                sharedDirectory,
+                connectTimeoutMs,
+                trackerReadTimeOutMs,
+                chunkTimeoutMs,
+                peerRefreshIntervalSec,
+                false
+        );
+    }
 
     public ClientSettings {
         Objects.requireNonNull(trackerAddress);

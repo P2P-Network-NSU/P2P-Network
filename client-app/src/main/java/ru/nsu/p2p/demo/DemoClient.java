@@ -1,29 +1,6 @@
 package ru.nsu.p2p.demo;
 
-import java.nio.file.Path;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
-import ru.nsu.p2p.common.api.CatalogApi;
-import ru.nsu.p2p.common.api.ClientEvents;
-import ru.nsu.p2p.common.api.ClientLifecycle;
-import ru.nsu.p2p.common.api.PeerDownloadApi;
-import ru.nsu.p2p.common.api.ShareApi;
-import ru.nsu.p2p.common.api.TransferApi;
+import ru.nsu.p2p.common.api.*;
 import ru.nsu.p2p.common.client.ClientSettings;
 import ru.nsu.p2p.common.client.ClientStatusSnapshot;
 import ru.nsu.p2p.common.client.ConnectionState;
@@ -32,23 +9,19 @@ import ru.nsu.p2p.common.error.ErrorCode;
 import ru.nsu.p2p.common.error.OperationError;
 import ru.nsu.p2p.common.event.ClientEventListener;
 import ru.nsu.p2p.common.event.Subscription;
-import ru.nsu.p2p.common.model.CatalogEntry;
-import ru.nsu.p2p.common.model.CatalogPage;
-import ru.nsu.p2p.common.model.CatalogQuery;
-import ru.nsu.p2p.common.model.FileManifest;
-import ru.nsu.p2p.common.model.PeerAddress;
-import ru.nsu.p2p.common.model.PeerInfo;
-import ru.nsu.p2p.common.model.PeerList;
+import ru.nsu.p2p.common.model.*;
 import ru.nsu.p2p.common.protocol.ProtocolRules;
-import ru.nsu.p2p.common.transfer.DownloadRequest;
-import ru.nsu.p2p.common.transfer.PublishRequest;
-import ru.nsu.p2p.common.transfer.ShareSnapshot;
-import ru.nsu.p2p.common.transfer.ShareState;
-import ru.nsu.p2p.common.transfer.TransferSnapshot;
-import ru.nsu.p2p.common.transfer.TransferState;
+import ru.nsu.p2p.common.transfer.*;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
-        ClientLifecycle, ClientEvents, PeerDownloadApi, AutoCloseable {
+        ClientLifecycle, ClientEvents, AutoCloseable {
 
     private static final CatalogEntry NOTES = new CatalogEntry(
         "demo-notes", "Конспект", "Пример файла в каталоге", "notes.pdf",
@@ -279,6 +252,24 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
     }
 
     @Override
+    public CompletionStage<Void> removeFromList(String transferId) {
+        return reply(() -> {
+            TransferState state = requireTransfer(transferId).state();
+
+            if (state != TransferState.COMPLETED
+                    && state != TransferState.CANCELLED) {
+                throw failure(
+                        ErrorCode.INVALID_STATE,
+                        "Сначала отмените загрузку"
+                );
+            }
+
+            transfers.remove(transferId);
+            return null;
+        });
+    }
+
+    @Override
     public CompletionStage<TransferSnapshot> get(String transferId) {
         return reply(() -> requireTransfer(transferId));
     }
@@ -360,13 +351,6 @@ public final class DemoClient implements CatalogApi, TransferApi, ShareApi,
     @Override
     public CompletionStage<List<ShareSnapshot>> listShares() {
         return reply(() -> List.copyOf(shares.values()));
-    }
-
-    @Override
-    public CompletionStage<Path> download(PeerAddress peer, String fileName, Path directory) {
-        return CompletableFuture.failedFuture(
-            failure(ErrorCode.INVALID_STATE, "Прямая загрузка доступна в сетевом режиме")
-        );
     }
 
     private <T> CompletionStage<T> reply(Supplier<T> action) {

@@ -1,11 +1,6 @@
 package ru.nsu.p2p.ui.api;
 
-import ru.nsu.p2p.common.api.CatalogApi;
-import ru.nsu.p2p.common.api.ClientEvents;
-import ru.nsu.p2p.common.api.ClientLifecycle;
-import ru.nsu.p2p.common.api.PeerDownloadApi;
-import ru.nsu.p2p.common.api.ShareApi;
-import ru.nsu.p2p.common.api.TransferApi;
+import ru.nsu.p2p.common.api.*;
 
 /**
  * Интерфейсы клиента, которые {@code Main} передаёт приложению JavaFX при запуске.
@@ -16,14 +11,12 @@ import ru.nsu.p2p.common.api.TransferApi;
  * @param shares управление раздачами файлов
  * @param lifecycle запуск, остановка и получение состояния клиента
  * @param events подписка на события клиента
- * @param peerDownloads прямое скачивание файла у указанного пира
  */
 public record ClientApis(
-    CatalogApi catalog,
-    TransferApi transfers,
-    ShareApi shares,
-    ClientLifecycle lifecycle,
-    ClientEvents events,
-    PeerDownloadApi peerDownloads
+        CatalogApi catalog,
+        TransferApi transfers,
+        ShareApi shares,
+        ClientLifecycle lifecycle,
+        ClientEvents events
 ) {
 }

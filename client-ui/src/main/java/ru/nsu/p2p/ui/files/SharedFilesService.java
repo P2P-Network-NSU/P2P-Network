@@ -8,8 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-
-import ru.nsu.p2p.common.transfer.ShareState;
+import java.nio.file.StandardCopyOption;
 import ru.nsu.p2p.ui.storage.DirectoryService;
 
 /**
@@ -19,13 +18,17 @@ import ru.nsu.p2p.ui.storage.DirectoryService;
  */
 public final class SharedFilesService extends DirectoryService {
 
+    private final Path tempDirectory;
+
     /**
-     * Создаёт сервис для указанной папки раздач.
+     * Создаёт сервис для работы с локальными файлами.
      *
-     * @param sharedDirectory путь к папке раздач
+     * @param sharedDirectory директория раздаваемых файлов
+     * @param tempDirectory директория временных файлов
      */
-    public SharedFilesService(Path sharedDirectory) {
+    public SharedFilesService(Path sharedDirectory, Path tempDirectory) {
         super(sharedDirectory);
+        this.tempDirectory = tempDirectory;
     }
 
     /**
@@ -49,7 +52,6 @@ public final class SharedFilesService extends DirectoryService {
 
     /**
      * Формирует элемент таблицы на основе локального файла.
-     * Начальное состояние раздачи устанавливается в {@link ShareState#STOPPED}.
      *
      * @param file локальный файл
      * @return элемент таблицы с размером и состоянием файла
@@ -57,7 +59,7 @@ public final class SharedFilesService extends DirectoryService {
      */
     SharedFileItem readFileItem(File file) throws IOException {
         long size = Files.size(file.toPath());
-        return new SharedFileItem(file, size, ShareState.STOPPED);
+        return new SharedFileItem(file, size);
     }
 
     /**
@@ -77,9 +79,16 @@ public final class SharedFilesService extends DirectoryService {
             throw new FileAlreadyExistsException(destination.toString());
         }
 
-        Files.copy(source, destination);
+        Path staged = Files.createTempFile(tempDirectory, "share-", ".tmp");
 
-        return readFileItem(destination.toFile());
+        try {
+            Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(staged, destination);
+
+            return readFileItem(destination.toFile());
+        } finally {
+            Files.deleteIfExists(staged);
+        }
     }
 
     /**

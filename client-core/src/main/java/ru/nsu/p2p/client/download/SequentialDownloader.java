@@ -24,7 +24,12 @@ final class SequentialDownloader {
         this.peerTransfer = peerTransfer;
     }
 
-    Path download(DownloadSession session, List<PeerInfo> peers, String fileId) {
+    Path download(
+        DownloadSession session,
+        List<PeerInfo> peers,
+        String fileId,
+        DownloadAttempt attempt
+    ) {
         var sources = List.copyOf(peers).iterator();
         ClientOperationException lastSourceFailure = null;
 
@@ -37,7 +42,7 @@ final class SequentialDownloader {
                 byte[] data;
 
                 try {
-                    data = requestChunk(peer, fileId, index);
+                    data = requestChunk(peer, fileId, index, attempt);
                 } catch (ClientOperationException e) {
                     if (!canSwitchPeer(e)) {
                         throw e;
@@ -64,13 +69,17 @@ final class SequentialDownloader {
         throw new ClientOperationException(error, lastSourceFailure);
     }
 
-    private byte[] requestChunk(PeerInfo peer, String fileId, int index) {
-        return DownloadAwait.await(
-            peerTransfer.requestChunk(peer, fileId, index),
+    private byte[] requestChunk(
+        PeerInfo peer,
+        String fileId,
+        int index,
+        DownloadAttempt attempt
+    ) {
+        return attempt.awaitNetwork(
+            () -> peerTransfer.requestChunk(peer, fileId, index),
             "Ожидание чанка прервано"
         );
     }
-
     private boolean canSwitchPeer(ClientOperationException failure) {
         return switch (failure.getError().code()) {
             case CONNECTION_TIMEOUT, SOURCE_UNAVAILABLE, NOT_FOUND -> true;

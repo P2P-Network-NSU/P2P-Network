@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import ru.nsu.p2p.client.download.DownloadManager;
+import ru.nsu.p2p.client.download.DownloadRetryScheduler;
 import ru.nsu.p2p.client.download.DownloadService;
 import ru.nsu.p2p.client.event.ClientEventDispatcher;
 import ru.nsu.p2p.client.file.assembler.FileAssemblerFactory;
@@ -87,9 +88,10 @@ public final class P2PClientCore implements
         ExecutorService files;
         PeerServerControl server;
         CompletionStage<OperationError> peerReady = CompletableFuture.completedFuture(null);
-        DownloadService downloads;
         Http3PeerTransfer peerTransfer;
+        DownloadService downloads;
         ExecutorService downloadExecutor;
+        DownloadRetryScheduler downloadRetryScheduler;
     }
 
     public P2PClientCore() {
@@ -146,6 +148,11 @@ public final class P2PClientCore implements
         }
         if (settings.trackerReadTimeOutMs() <= 0) {
             throw createInvalidArgumentException("trackerReadTimeOutMs должен быть больше 0");
+        }
+        if (settings.peerRefreshIntervalSec() <= 0) {
+            throw createInvalidArgumentException(
+                "peerRefreshIntervalSec должен быть положительным"
+            );
         }
     }
 
@@ -204,12 +211,30 @@ public final class P2PClientCore implements
                 run.peerTransfer = new Http3PeerTransfer(settings.chunkTimeoutMs());
                 run.downloadExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
-                run.downloads = new DownloadManager(
+                var downloadManager = new DownloadManager(
                     run.gateway,
                     new FileAssemblerFactory(settings.cacheDirectory()),
                     run.files,
                     run.peerTransfer,
                     run.downloadExecutor
+                );
+
+                run.downloads = downloadManager;
+
+                run.started.thenRun(() -> {
+                    Path downloads = settings.cacheDirectory().resolveSibling("downloads");
+                    downloadManager.restoreDownloads(
+                            downloads,
+                            settings.autoResumeDownloads()
+                    ).exceptionally(error -> {
+                        System.getLogger(P2PClientCore.class.getName()).log(
+                                System.Logger.Level.WARNING, "Ошибка чтения сохранённых загрузок", error);
+                        return null;
+                    });
+                });
+
+                run.downloadRetryScheduler = new DownloadRetryScheduler(
+                    downloadManager::retryWaitingDownloads
                 );
                 run.sharing = LocalShareService.create(
                     settings.sharedDirectory(),
@@ -252,15 +277,83 @@ public final class P2PClientCore implements
         return registration.thenAccept(interval -> {
             synchronized (lifecycleLock) {
                 requireStarting(run);
-                run.heartbeat = new HeartbeatManager(settings.peerId(), run.gateway,
-                    peerError == null ? run.sharing::getActiveFileIds : Collections::emptyList);
-                run.heartbeat.start(interval);
+
                 run.registered = true;
+
+                run.heartbeat = new HeartbeatManager(
+                    settings.peerId(),
+                    run.gateway,
+                    peerError == null
+                        ? run.sharing::getActiveFileIds
+                        : Collections::emptyList
+                );
+
+                run.heartbeat.start(
+                        interval,
+                        settings,
+                        error -> onHeartbeat(run, peerError, error)
+                );
+
+                run.downloadRetryScheduler.start(
+                    Duration.ofSeconds(settings.peerRefreshIntervalSec())
+                );
+
                 lifecycleState = LifecycleState.RUNNING;
-                updateStatus(ConnectionState.ONLINE, peerError == null, peerError);
+
+                updateStatus(
+                    ConnectionState.ONLINE,
+                    peerError == null,
+                    peerError
+                );
             }
+
             run.started.complete(null);
         });
+    }
+
+    /**
+     * Обрабатывает результат проверки подключения к трекеру.
+     * Уведомляет подписчиков только при изменении состояния.
+     */
+    private void onHeartbeat(
+            ClientRun run,
+            OperationError peerError,
+            Throwable error
+    ) {
+        synchronized (lifecycleLock) {
+            if (currentRun != run
+                    || lifecycleState != LifecycleState.RUNNING) {
+                return;
+            }
+
+            ConnectionState state = error == null
+                    ? ConnectionState.ONLINE
+                    : ConnectionState.OFFLINE;
+
+            if (currentStatus.get().trackerConnectionState() == state) {
+                return;
+            }
+
+            updateStatus(
+                    state,
+                    peerError == null,
+                    error == null
+                            ? peerError
+                            : extractOperationError(unwrap(error))
+            );
+
+            if (state == ConnectionState.ONLINE && peerError == null) {
+                run.sharing.republishActiveShares()
+                        .exceptionally(failure -> {
+                            System.getLogger(getClass().getName()).log(
+                                    System.Logger.Level.WARNING,
+                                    "Ошибка повторной публикации",
+                                    failure
+                            );
+                            return null;
+                        });
+            }
+        }
     }
 
     private void requireStarting(ClientRun run) {
@@ -319,10 +412,22 @@ public final class P2PClientCore implements
     private void closeRun(ClientRun run, RuntimeException startFailure) {
         RuntimeException failure = startFailure;
         if (run.downloads != null) {
-            failure = attemptCleanup(failure, run.downloads::stopAcceptingDownloads);
+            failure = attemptCleanup(
+                failure,
+                run.downloads::stopAcceptingDownloads
+            );
+        }
+        if (run.downloadRetryScheduler != null) {
+            failure = attemptCleanup(
+                failure,
+                run.downloadRetryScheduler::stop
+            );
         }
         if (run.heartbeat != null) {
-            failure = attemptCleanup(failure, run.heartbeat::stop);
+            failure = attemptCleanup(
+                failure,
+                run.heartbeat::stop
+            );
         }
         if (run.downloadExecutor != null) {
             failure = attemptCleanup(failure, run.downloadExecutor::shutdownNow);
@@ -375,14 +480,38 @@ public final class P2PClientCore implements
     }
 
     private static void finishDownloadCleanup(ClientRun run) {
+        RuntimeException failure = null;
+
+        if (run.downloadRetryScheduler != null) {
+            failure = attemptCleanup(
+                failure,
+                run.downloadRetryScheduler::close
+            );
+        }
+
         if (run.files != null) {
-            run.files.close();
+            failure = attemptCleanup(
+                failure,
+                run.files::close
+            );
         }
+
         if (run.downloadExecutor != null) {
-            run.downloadExecutor.close();
+            failure = attemptCleanup(
+                failure,
+                run.downloadExecutor::close
+            );
         }
+
         if (run.downloads != null) {
-            run.downloads.closeSessions();
+            failure = attemptCleanup(
+                failure,
+                run.downloads::closeSessions
+            );
+        }
+
+        if (failure != null) {
+            throw failure;
         }
     }
 
@@ -529,17 +658,26 @@ public final class P2PClientCore implements
 
     @Override
     public CompletionStage<TransferSnapshot> pause(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.pause ещё не реализован");
+        return withDownloads(downloads -> downloads.pause(transferId));
     }
 
     @Override
     public CompletionStage<TransferSnapshot> resume(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.resume ещё не реализован");
+        return withDownloads(downloads -> downloads.resume(transferId));
     }
 
     @Override
     public CompletionStage<TransferSnapshot> cancel(String transferId) {
-        throw new UnsupportedOperationException("TransferApi.cancel ещё не реализован");
+        return withDownloads(
+                downloads -> downloads.cancel(transferId)
+        );
+    }
+
+    @Override
+    public CompletionStage<Void> removeFromList(String transferId) {
+        return withDownloads(
+                downloads -> downloads.removeFromList(transferId)
+        );
     }
 
     @Override
