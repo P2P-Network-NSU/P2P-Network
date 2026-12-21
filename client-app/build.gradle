@@ -1,3 +1,5 @@
+import java.nio.file.Files
+
 plugins {
     id 'java'
     id 'application'
@@ -32,3 +34,160 @@ javafx {
 application {
     mainClass = 'ru.nsu.p2p.Main'
 }
+
+// Параметры автономной сборки для Windows
+def windowsAppName = 'P2PNetwork'
+
+def windowsInput = layout.buildDirectory.dir('jpackage/input')
+def windowsOutput = layout.buildDirectory.dir('windows')
+
+def windowsIcon = layout.projectDirectory
+        .file('src/main/packaging/windows/P2PNetwork.ico')
+        .asFile
+
+def clientJar = tasks.named('jar', Jar)
+        .flatMap { it.archiveFile }
+
+def clientMainClass = application.mainClass
+
+def jpackageTool = javaToolchains.compilerFor(java.toolchain)
+        .map {
+            it.metadata.installationPath
+                    .file('bin/jpackage.exe')
+                    .asFile
+        }
+
+def javafxWindowsJars = configurations.runtimeClasspath.filter {
+    it.name ==~ /javafx-.*-win.*\.jar/
+}
+
+def windowsConsole = providers.gradleProperty('winConsole').isPresent()
+
+// Подготовка приложения и его зависимостей для jpackage
+tasks.register('prepareWindowsInput', Sync) {
+    group = 'distribution'
+    description = 'Подготавливает JAR-файлы клиента для упаковки.'
+
+    from(clientJar)
+
+    from(configurations.runtimeClasspath) {
+        exclude 'javafx-*.jar'
+    }
+
+    into(windowsInput)
+}
+
+// Создание автономного приложения для Windows
+tasks.register('packageWindows', Exec) {
+    group = 'distribution'
+    description = 'Создаёт автономную Windows-версию P2P Network.'
+
+    dependsOn 'prepareWindowsInput'
+
+    inputs.files(javafxWindowsJars)
+
+    doFirst {
+        if (!System.getProperty('os.name').startsWith('Windows')) {
+            throw new GradleException(
+                    'Сборка Windows-приложения доступна только на Windows.'
+            )
+        }
+
+        def jpackage = jpackageTool.get()
+
+        if (!jpackage.isFile()) {
+            throw new GradleException(
+                    "Не найден jpackage: ${jpackage}"
+            )
+        }
+
+        if (javafxWindowsJars.isEmpty()) {
+            throw new GradleException(
+                    'Не найдены библиотеки JavaFX для Windows.'
+            )
+        }
+
+        def output = windowsOutput.get().asFile
+        def image = new File(output, windowsAppName)
+
+        // Удаляем предыдущую сборку приложения
+        if (image.exists() && !image.deleteDir()) {
+            throw new GradleException(
+                    'Не удалось удалить предыдущую сборку. ' +
+                            'Закройте запущенное приложение.'
+            )
+        }
+
+        commandLine(
+                jpackage.absolutePath,
+
+                '--type', 'app-image',
+                '--name', windowsAppName,
+                '--vendor', 'P2P Network NSU',
+                '--description', 'P2P Network Client',
+
+                '--input', windowsInput.get().asFile.absolutePath,
+                '--dest', output.absolutePath,
+
+                '--main-jar', clientJar.get().asFile.name,
+                '--main-class', clientMainClass.get(),
+
+                '--jlink-options',
+                '--strip-native-commands --strip-debug ' +
+                        '--no-man-pages --no-header-files --bind-services',
+
+                '--java-options', '--module-path=$APPDIR/javafx',
+                '--java-options', '--add-modules=javafx.controls',
+                '--java-options', '--enable-native-access=javafx.graphics'
+        )
+
+        if (windowsIcon.isFile()) {
+            args '--icon', windowsIcon.absolutePath
+        }
+
+        if (windowsConsole) {
+            args '--win-console'
+        }
+    }
+
+    doLast {
+        def javafxDirectory = windowsOutput.get()
+                .dir("${windowsAppName}/app/javafx")
+                .asFile
+                .toPath()
+
+        Files.createDirectories(javafxDirectory)
+
+        javafxWindowsJars.each { jarFile ->
+            Files.copy(
+                    jarFile.toPath(),
+                    javafxDirectory.resolve(jarFile.name)
+            )
+        }
+
+        logger.lifecycle(
+                "Приложение собрано: ${windowsOutput.get().asFile}" +
+                        "/${windowsAppName}/${windowsAppName}.exe"
+        )
+    }
+}
+
+// Создание архива для распространения Windows-версии
+tasks.register('packageWindowsZip', Zip) {
+    group = 'distribution'
+    description = 'Создаёт ZIP-архив Windows-версии приложения.'
+
+    dependsOn 'packageWindows'
+
+    archiveFileName.set('P2PNetwork-Windows.zip')
+
+    destinationDirectory.set(
+            layout.buildDirectory.dir('distributions')
+    )
+
+    from(windowsOutput) {
+        include "${windowsAppName}/**"
+    }
+}
+
+apply from: 'linux.gradle'

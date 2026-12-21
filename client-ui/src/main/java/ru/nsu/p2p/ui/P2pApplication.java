@@ -56,7 +56,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
-
+import javafx.scene.image.Image;
 import static ru.nsu.p2p.ui.icons.SvgIconLoader.createIcon;
 
 // Stage - Окно
@@ -310,6 +310,8 @@ public final class P2pApplication extends Application {
         stage.setScene(scene);
         stage.setMinWidth(MIN_WINDOW_WIDTH);
         stage.setMinHeight(MIN_WINDOW_HEIGHT);
+
+        loadApplicationIcons(stage);
 
         // Показ окна
         stage.show();
@@ -665,6 +667,33 @@ public final class P2pApplication extends Application {
             button.getStyleClass().remove("active");
         }
         activeButton.getStyleClass().add("active");
+    }
+
+    /**
+     * Загружает иконки приложения для различных
+     * разрешений и масштабов интерфейса.
+     *
+     * @param stage главное окно приложения
+     */
+    private static void loadApplicationIcons(Stage stage) {
+        int[] sizes = {
+                16, 20, 24, 32, 40,
+                48, 64, 96, 128, 256
+        };
+
+        for (int size : sizes) {
+            String path = "/icons/app/p2p-" + size + ".png";
+
+            var resource = P2pApplication.class.getResource(path);
+
+            if (resource != null) {
+                stage.getIcons().add(
+                        new Image(resource.toExternalForm())
+                );
+            } else {
+                System.err.println("Не найдена иконка: " + path);
+            }
+        }
     }
 
     private static void loadFont(String resourcePath) {
