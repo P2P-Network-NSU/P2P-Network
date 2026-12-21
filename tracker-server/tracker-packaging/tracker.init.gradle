@@ -1,0 +1,14 @@
+
+def initFile = gradle.startParameter.initScripts.find { it.name == 'tracker.init.gradle' }
+if (initFile == null) {
+    throw new GradleException('Передайте файл tracker.init.gradle через параметр -I.')
+}
+def packaging = new File(initFile.parentFile, 'tracker.gradle')
+
+gradle.beforeProject { p ->
+    if (p.path == ':tracker-server') {
+        p.pluginManager.withPlugin('application') {
+            p.apply([from: packaging])
+        }
+    }
+}

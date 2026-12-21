@@ -1,0 +1,225 @@
+import java.nio.file.Files
+import java.nio.file.Path
+
+def linuxAppName = 'P2PNetwork'
+
+def linuxInput = layout.buildDirectory
+        .dir('jpackage/linux-input')
+
+def linuxOutput = layout.buildDirectory
+        .dir('linux')
+
+def linuxImage = linuxOutput.map {
+    it.dir(linuxAppName)
+}
+
+def linuxIcon = rootProject.file(
+        'client-ui/src/main/resources/icons/app/p2p-256.png'
+)
+
+def clientJar = tasks.named('jar', Jar)
+        .flatMap { it.archiveFile }
+
+def clientMainClass = application.mainClass
+
+def jpackageTool = javaToolchains.compilerFor(java.toolchain)
+        .map {
+            it.metadata.installationPath
+                    .file('bin/jpackage')
+                    .asFile
+        }
+
+def javafxLinuxJars = configurations.runtimeClasspath.filter {
+    it.name ==~ /javafx-.*-linux.*\.jar/
+}
+
+// Подготовка зависимостей Linux-приложения
+tasks.register('prepareLinuxInput', Sync) {
+    group = 'distribution'
+    description = 'Подготавливает JAR-файлы клиента для Linux.'
+
+    from(clientJar)
+
+    from(configurations.runtimeClasspath) {
+        exclude 'javafx-*.jar'
+    }
+
+    into(linuxInput)
+}
+
+// Создание автономного приложения для Linux
+tasks.register('packageLinux', Exec) {
+    group = 'distribution'
+    description = 'Создаёт автономную Linux-версию P2P Network.'
+
+    dependsOn 'prepareLinuxInput'
+
+    inputs.files(javafxLinuxJars)
+
+    doFirst {
+        if (System.getProperty('os.name') != 'Linux') {
+            throw new GradleException(
+                    'Сборка Linux-приложения доступна только на Linux.'
+            )
+        }
+
+        def jpackage = jpackageTool.get()
+
+        if (!jpackage.isFile()) {
+            throw new GradleException(
+                    "Не найден jpackage: ${jpackage}"
+            )
+        }
+
+        if (javafxLinuxJars.isEmpty()) {
+            throw new GradleException(
+                    'Не найдены библиотеки JavaFX для Linux.'
+            )
+        }
+
+        if (!linuxIcon.isFile()) {
+            throw new GradleException(
+                    "Не найдена иконка приложения: ${linuxIcon}"
+            )
+        }
+
+        def output = linuxOutput.get().asFile
+        def image = linuxImage.get().asFile
+
+        if (image.exists() && !image.deleteDir()) {
+            throw new GradleException(
+                    'Не удалось удалить предыдущую сборку.'
+            )
+        }
+
+        commandLine(
+                jpackage.absolutePath,
+
+                '--type', 'app-image',
+                '--name', linuxAppName,
+                '--vendor', 'P2P Network NSU',
+                '--description', 'P2P Network Client',
+                '--icon', linuxIcon.absolutePath,
+
+                '--input', linuxInput.get().asFile.absolutePath,
+                '--dest', output.absolutePath,
+
+                '--main-jar', clientJar.get().asFile.name,
+                '--main-class', clientMainClass.get(),
+
+                '--jlink-options',
+                '--strip-native-commands --strip-debug ' +
+                        '--no-man-pages --no-header-files --bind-services',
+
+                '--java-options', '--module-path=$APPDIR/javafx',
+                '--java-options', '--add-modules=javafx.controls',
+                '--java-options', '--enable-native-access=javafx.graphics'
+        )
+    }
+
+    doLast {
+        def javafxDirectory = linuxImage.get()
+                .dir('lib/app/javafx')
+                .asFile
+                .toPath()
+
+        Files.createDirectories(javafxDirectory)
+
+        javafxLinuxJars.each { jarFile ->
+            Files.copy(
+                    jarFile.toPath(),
+                    javafxDirectory.resolve(jarFile.name)
+            )
+        }
+
+        logger.lifecycle(
+                "Приложение собрано: ${linuxImage.get().asFile}" +
+                        "/bin/${linuxAppName}"
+        )
+    }
+}
+
+// Упаковка автономного приложения в AppImage
+tasks.register('packageLinuxAppImage', Exec) {
+    group = 'distribution'
+    description = 'Создаёт переносимый AppImage для Linux x86_64.'
+
+    dependsOn 'packageLinux'
+
+    def appImageTool = new File(
+            System.getProperty('user.home'),
+            '.local/bin/appimagetool'
+    )
+
+    def result = layout.buildDirectory
+            .file('distributions/P2PNetwork-x86_64.AppImage')
+            .get()
+            .asFile
+
+    environment 'ARCH', 'x86_64'
+
+    doFirst {
+        if (!(System.getProperty('os.arch') in ['amd64', 'x86_64'])) {
+            throw new GradleException(
+                    'Данная сборка AppImage рассчитана на x86_64.'
+            )
+        }
+
+        if (!appImageTool.canExecute()) {
+            throw new GradleException(
+                    "Не найден исполняемый appimagetool: ${appImageTool}"
+            )
+        }
+
+        def image = linuxImage.get().asFile.toPath()
+
+        Files.createDirectories(result.parentFile.toPath())
+
+        // Точка входа AppImage
+        Files.createSymbolicLink(
+                image.resolve('AppRun'),
+                Path.of('bin/P2PNetwork')
+        )
+
+        // Иконка приложения
+        Files.copy(
+                linuxIcon.toPath(),
+                image.resolve('p2p-network.png')
+        )
+
+        // Описание приложения для рабочего окружения Linux
+        Files.writeString(
+                image.resolve('p2p-network.desktop'),
+                '''[Desktop Entry]
+Type=Application
+Name=P2P Network
+Comment=Peer-to-peer file sharing
+Exec=P2PNetwork
+Icon=p2p-network
+Categories=Network;FileTransfer;
+Terminal=false
+'''
+        )
+
+        Files.deleteIfExists(result.toPath())
+
+        def runtime = new File(
+                System.getProperty('user.home'),
+                '.local/share/appimage/runtime-x86_64'
+        )
+
+        commandLine(appImageTool.absolutePath, '--appimage-extract-and-run')
+
+        if (runtime.isFile()) {
+            args '--runtime-file', runtime.absolutePath
+        }
+
+        args image.toString(), result.absolutePath
+    }
+
+    doLast {
+        logger.lifecycle(
+                "AppImage успешно создан: ${result.absolutePath}"
+        )
+    }
+}

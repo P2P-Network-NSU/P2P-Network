@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+appdir=${APPDIR:-$(CDPATH='' cd -P -- "$(dirname -- "$0")" && pwd)}
+server="$appdir/bin/P2PTracker"
+
+if [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -n "${P2P_TRACKER_IN_TERMINAL:-}" ] ||
+   [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || [ -z "${APPIMAGE:-}" ]; then
+    exec "$server" "$@"
+fi
+
+for terminal in x-terminal-emulator qterminal konsole xterm gnome-terminal; do
+    if command -v "$terminal" >/dev/null 2>&1; then
+        case "$terminal" in
+            gnome-terminal) sep=-- ;;
+            *) sep=-e ;;
+        esac
+        exec "$terminal" "$sep" env P2P_TRACKER_IN_TERMINAL=1 "$APPIMAGE" "$@"
+    fi
+done
+printf '%s\n' 'Open the tracker in a terminal to see its logs.' >&2
+exit 1

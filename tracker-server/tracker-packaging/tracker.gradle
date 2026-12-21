@@ -1,0 +1,145 @@
+import java.nio.file.Files
+import java.util.jar.JarFile
+import org.gradle.api.tasks.bundling.Jar
+
+def externalScript = gradle.startParameter.initScripts.find { it.name == 'tracker.init.gradle' }
+def packagingDir = externalScript?.parentFile ?: file('tracker-packaging')
+def appName = 'P2PTracker'
+def appVersion = providers.gradleProperty('trackerVersion').orElse('0.1.0')
+def entryPoint = project.extensions.getByName('application').mainClass
+def compiler = javaToolchains.compilerFor(java.toolchain)
+def mainJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
+def installation = tasks.named('installDist', Sync)
+def libDir = installation.map { new File(it.destinationDir, 'lib') }
+def distributions = layout.buildDirectory.dir('distributions')
+def windowsOut = layout.buildDirectory.dir('windows')
+def linuxOut = layout.buildDirectory.dir('linux')
+def windowsImage = windowsOut.map { it.dir(appName) }
+def linuxImage = linuxOut.map { it.dir(appName) }
+def osName = System.getProperty('os.name')
+def arch = System.getProperty('os.arch')
+
+def registerImage = { String taskName, boolean windows, target ->
+    def platformName = windows ? 'Windows' : 'Linux'
+    def icon = new File(packagingDir, windows ? 'P2PTracker.ico' : 'P2PTracker.png')
+    tasks.register(taskName, Exec) {
+        group = 'distribution'
+        description = "Создаёт автономный трекер для ${platformName}."
+        dependsOn installation
+        doFirst {
+            if (!(windows ? osName.startsWith('Windows') : osName == 'Linux')) {
+                throw new GradleException("Соберите ${taskName} на ${platformName}.")
+            }
+            def tool = compiler.get().metadata.installationPath
+                    .file(windows ? 'bin/jpackage.exe' : 'bin/jpackage').asFile
+            if (!tool.isFile()) {
+                throw new GradleException("Нужен полный JDK с jpackage. Не найден ${tool}")
+            }
+            if (!icon.isFile()) {
+                throw new GradleException("Не найдена иконка ${icon}. Распакуйте весь архив.")
+            }
+            def source = libDir.get()
+            def jar = new File(source, mainJar.get().asFile.name)
+            if (!jar.isFile()) {
+                throw new GradleException("Не найден JAR трекера в ${source}.")
+            }
+            new JarFile(jar).withCloseable { contents ->
+                def mainPath = entryPoint.get().replace('.', '/') + '.class'
+                if (contents.getJarEntry(mainPath) == null) {
+                    throw new GradleException("В JAR отсутствует ${mainPath}.")
+                }
+                if (contents.getJarEntry('tracker-dev-keystore.p12') == null) {
+                    throw new GradleException('В JAR нет тестового хранилища ключей трекера.')
+                }
+            }
+
+            def dest = target.get().asFile
+            def image = new File(dest, appName)
+            if (image.exists() && !image.deleteDir()) {
+                throw new GradleException("Закройте трекер. Не удалось очистить ${image}.")
+            }
+            def command = [
+                    tool.absolutePath, '--type', 'app-image',
+                    '--name', appName, '--app-version', appVersion.get(),
+                    '--vendor', 'P2P Network NSU',
+                    '--description', 'P2P Network Tracker',
+                    '--input', source.absolutePath, '--dest', dest.absolutePath,
+                    '--main-jar', jar.name, '--main-class', entryPoint.get(),
+                    '--icon', icon.absolutePath,
+                    '--jlink-options',
+                    '--strip-native-commands --strip-debug --no-man-pages --no-header-files --bind-services'
+            ]
+            if (windows) {
+                command.add('--win-console')
+            }
+            commandLine(command)
+        }
+    }
+}
+
+def win = registerImage('packageWindows', true, windowsOut)
+def linux = registerImage('packageLinux', false, linuxOut)
+
+tasks.register('packageWindowsZip', Zip) {
+    group = 'distribution'
+    description = 'Упаковывает P2PTracker.exe вместе со средой выполнения и библиотеками.'
+    dependsOn win
+    archiveFileName.set('P2PTracker-Windows.zip')
+    destinationDirectory.set(distributions)
+    from(windowsImage) { into(appName) }
+    doLast { logger.lifecycle("Готово: ${archiveFile.get().asFile}") }
+}
+
+def appImageTool = new File(System.getProperty('user.home'), '.local/bin/appimagetool')
+def appImage = distributions.map { it.file('P2PTracker-x86_64.AppImage') }
+
+tasks.register('packageLinuxAppImage', Exec) {
+    group = 'distribution'
+    description = 'Создаёт AppImage трекера для Linux x86_64.'
+    dependsOn linux
+    environment 'ARCH', 'x86_64'
+    doFirst {
+        if (!(arch in ['amd64', 'x86_64'])) {
+            throw new GradleException('Эта сборка AppImage рассчитана на Linux x86_64.')
+        }
+        if (!appImageTool.isFile() || !appImageTool.canExecute()) {
+            throw new GradleException("Не найден исполняемый appimagetool: ${appImageTool}")
+        }
+        def image = linuxImage.get().asFile
+        def launcher = new File(image, 'AppRun')
+        // Учитываем CRLF, если архив открывали на Windows.
+        launcher.setText(new File(packagingDir, 'AppRun').getText('UTF-8')
+                .replace('\r\n', '\n'), 'UTF-8')
+        if (!launcher.setExecutable(true, false)) {
+            throw new GradleException("Не удалось разрешить запуск ${launcher}.")
+        }
+        def desktop = 'p2p-tracker.desktop'
+        new File(image, desktop).setText(new File(packagingDir, desktop).getText('UTF-8')
+                .replace('\r\n', '\n'), 'UTF-8')
+        Files.copy(new File(packagingDir, 'P2PTracker.png').toPath(),
+                new File(image, 'p2p-tracker.png').toPath())
+
+        def result = appImage.get().asFile
+        Files.createDirectories(result.parentFile.toPath())
+        Files.deleteIfExists(result.toPath())
+        def runtime = new File(
+                System.getProperty('user.home'),
+                '.local/share/appimage/runtime-x86_64'
+        )
+
+        commandLine(appImageTool.absolutePath, '--appimage-extract-and-run')
+
+        if (runtime.isFile()) {
+            args '--runtime-file', runtime.absolutePath
+        }
+
+        args image.toString(), result.absolutePath
+    }
+    doLast {
+        def file = appImage.get().asFile
+        if (!file.isFile() || file.length() == 0L || !file.setExecutable(true, false)) {
+            throw new GradleException("Проверьте файл AppImage: ${file}")
+        }
+        logger.lifecycle("Готово: ${file}")
+    }
+}
